@@ -1,5 +1,8 @@
 import type { AuthInfo, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { safeFetch } from "../media/fetch-url.js";
+import { MediaError } from "../media/validate.js";
+import { SsrfError } from "../security/ssrf.js";
 import type { McpDeps } from "./server.js";
 
 export type Scope = "whatsapp:read" | "whatsapp:send" | "media:upload";
@@ -197,5 +200,60 @@ export function registerTools(server: McpServer, deps: McpDeps, auth: AuthInfo |
       annotations: READ,
     },
     guarded<{ limit: number; offset: number }>("whatsapp:read", ({ limit, offset }) => result({ items: messaging.history(limit, offset) })),
+  );
+
+  const mediaOut = (m: { id: string; originalName: string; mime: string; size: number; expiresAt: number }) => ({ attachment_id: m.id, name: m.originalName, mime: m.mime, size: m.size, expires_at: m.expiresAt });
+
+  server.registerTool(
+    "create_upload_session",
+    {
+      title: "Create a secure upload link",
+      description:
+        "Creates a short-lived, single-use link where the owner can upload an image or document (after signing in). Give the link to the user, wait for them to upload, then ask them for the attachment ID shown after upload (or call list_media). Use this when you cannot access a file directly.",
+      inputSchema: z.object({}),
+      outputSchema: out({ upload_url: z.string(), expires_at: z.number() }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    guarded<object>("media:upload", () => {
+      const s = services.uploads.create();
+      services.audit.record(actor, "media.upload_session");
+      return result({ upload_url: s.url, expires_at: s.expiresAt }, `Ask the user to open this link, sign in, and upload the file (valid until ${new Date(s.expiresAt).toISOString()}, single use):\n${s.url}`);
+    }),
+  );
+
+  server.registerTool(
+    "import_media_from_url",
+    {
+      title: "Import a file from an HTTPS URL",
+      description:
+        "Downloads an image or document from a public HTTPS URL into private temporary storage and returns an attachment ID. Only public https URLs are allowed; private networks, redirects to them and oversized files are refused. Google Drive sharing pages are not direct downloads.",
+      inputSchema: z.object({ url: z.string().url().max(2000), filename: z.string().max(120).optional() }),
+      outputSchema: out({ attachment_id: z.string() }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    guarded<{ url: string; filename?: string }>("media:upload", async ({ url, filename }) => {
+      try {
+        const f = await safeFetch(url, { maxBytes: services.mediaStore.maxBytes });
+        const m = await services.mediaStore.save(f.data, filename ?? f.filename, "url");
+        services.audit.record(actor, "media.import_url", m.id, { host: new URL(f.finalUrl).hostname, size: m.size });
+        return result(mediaOut(m));
+      } catch (e) {
+        const msg = e instanceof SsrfError || e instanceof MediaError ? e.message : e instanceof Error && /larger|timed out|responded|redirect/i.test(e.message) ? e.message : "Could not download the file";
+        services.audit.record(actor, "media.import_url.refused", undefined, { reason: msg.slice(0, 100) });
+        return result({ error: msg }, msg, true);
+      }
+    }),
+  );
+
+  server.registerTool(
+    "list_media",
+    {
+      title: "List uploaded files",
+      description: "Lists non-expired files the owner has uploaded or imported, newest first, with their attachment IDs. Use an attachment ID in prepare_message.",
+      inputSchema: z.object({ limit: z.number().int().min(1).max(50).default(20), offset: z.number().int().min(0).default(0) }),
+      outputSchema: out({ items: z.array(z.looseObject({ attachment_id: z.string() })) }),
+      annotations: READ,
+    },
+    guarded<{ limit: number; offset: number }>("media:upload", ({ limit, offset }) => result({ items: services.mediaStore.list(limit, offset).map(mediaOut) })),
   );
 }

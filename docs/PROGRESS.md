@@ -26,5 +26,14 @@
 - [ ] Passkey (WebAuthn) flow is implemented but untested in a real browser/authenticator
 - [ ] Verify with real clients (Claude, Claude Code, Codex) after deployment
 
+## Phase 4 — Media (done locally, not yet pushed)
+- [x] Content-sniffing validation, encrypted media store, TTL cleanup, integrity checks
+- [x] SSRF-safe URL import (unit-tested blocklist, rebinding-safe lookup, redirect re-validation, size/time limits)
+- [x] Single-use upload links + owner-authenticated upload page; owner direct upload endpoint
+- [x] MCP tools: create_upload_session, import_media_from_url, list_media (13 tools total)
+- [x] Image (with caption), PDF and image-as-document sending verified end-to-end with the mock transport; approval page shows exact attachment preview; 116 tests pass
+- [ ] Live send of image/PDF to a real WhatsApp account (needs pairing)
+- [ ] Google Drive import, video/audio (deferred)
+
 ## Blockers / needs owner
 - GitHub repo creation, Railway provisioning (cost approval), WhatsApp pairing, passkey enrollment, any real send.

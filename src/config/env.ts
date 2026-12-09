@@ -18,6 +18,7 @@ const schema = z.object({
     .string()
     .default("claude.ai,claude.com")
     .transform((v) => v.split(",").map((h) => h.trim().toLowerCase()).filter(Boolean)),
+  MAX_UPLOAD_MB: z.coerce.number().min(1).max(64).default(16),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
 });
 

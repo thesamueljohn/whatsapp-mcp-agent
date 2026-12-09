@@ -30,7 +30,11 @@ declare module "express-serve-static-core" {
 
 const safeNext = (n: unknown): string => (typeof n === "string" && /^\/[A-Za-z0-9/_\-.?=&%]*$/.test(n) && !n.startsWith("//") ? n : "/security");
 
-export function mountOwnerRoutes(d: OwnerRouteDeps): void {
+export interface OwnerGuards {
+  needSession: (fresh: boolean) => RequestHandler;
+}
+
+export function mountOwnerRoutes(d: OwnerRouteDeps): OwnerGuards {
   const { app, owner, provider, messaging, audit } = d;
   const secure = d.publicBaseUrl.startsWith("https://");
   const COOKIE = secure ? "__Host-wa_owner" : "wa_owner";
@@ -58,7 +62,7 @@ export function mountOwnerRoutes(d: OwnerRouteDeps): void {
     }
     next();
   };
-  const csrfOk = (req: Request) => owner.verifyCsrf(req.ownerRaw, req.get("x-csrf-token") ?? (req.body as Record<string, unknown> | undefined)?._csrf);
+  const csrfOk = (req: Request) => owner.verifyCsrf(req.ownerRaw, req.get("x-csrf-token") ?? (req.body as Record<string, unknown> | undefined)?._csrf ?? req.query._csrf);
   const needSession = (fresh: boolean): RequestHandler => (req, res, next) => {
     const s = req.ownerSession;
     const wantsJson = req.is("application/json") || req.get("accept")?.includes("application/json");
@@ -71,7 +75,7 @@ export function mountOwnerRoutes(d: OwnerRouteDeps): void {
   };
 
   app.get("/assets/owner.js", (_req, res) => void res.type("application/javascript").set("Cache-Control", "public, max-age=300").send(OWNER_JS));
-  app.use(["/setup", "/login", "/logout", "/security", "/interaction", "/approve", "/approvals"], noStore, load);
+  app.use(["/setup", "/login", "/logout", "/security", "/interaction", "/approve", "/approvals", "/upload", "/media"], noStore, load);
 
   // ---------- first-run setup ----------
   app.get("/setup", (req, res) => {
@@ -240,9 +244,11 @@ ${open ? (fresh ? `<form method="post" action="/approve/${esc(v.draftId)}/approv
     messaging.reject(String(req.params.id), "owner");
     res.send(page("Rejected", "<h1>Rejected</h1><p>The message will not be sent.</p>", { script: false }));
   });
+  const guards: OwnerGuards = { needSession };
   // Error handler for this router group (never leak internals).
   app.use(["/setup", "/login", "/security", "/interaction", "/approve"], (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     d.logger.error({ err }, "owner route error");
     res.status(500).send(page("Error", "<h1>Something went wrong</h1><p class='mut'>The request could not be completed. Start again from your AI client.</p>", { script: false }));
   });
+  return guards;
 }

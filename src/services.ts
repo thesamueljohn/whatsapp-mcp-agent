@@ -11,6 +11,7 @@ import { AuditLog } from "./database/audit.js";
 import { openDb, type Db } from "./database/db.js";
 import { migrate } from "./database/migrate.js";
 import { SettingsRepo } from "./database/settings.js";
+import { MediaStore, UploadSessions } from "./media/store.js";
 import type { MediaResolver } from "./media/types.js";
 import { Cipher } from "./security/crypto.js";
 import { createSqliteAuthState } from "./whatsapp/auth-store.js";
@@ -32,19 +33,14 @@ export interface Services {
   transport: WaTransport;
   connection: ConnectionManager;
   media: MediaResolver;
+  mediaStore: MediaStore;
+  uploads: UploadSessions;
   messaging: MessagingService;
   owner: OwnerAuth;
   provider: Provider;
   verifier: OAuthTokenVerifier;
   mcpUrl: string;
 }
-
-const noMedia: MediaResolver = {
-  get: () => undefined,
-  read: async () => {
-    throw new Error("media store not available");
-  },
-};
 
 /** Composition root. `transport`/`media` may be injected so tests never touch the network or disk. */
 export function createServices(env: Env, logger: Logger, overrides: { db?: Db; transport?: WaTransport; media?: MediaResolver } = {}): Services {
@@ -63,7 +59,9 @@ export function createServices(env: Env, logger: Logger, overrides: { db?: Db; t
       syncHistory: () => settings.get("historySyncEnabled"),
     });
   const connection = new ConnectionManager(transport, logger);
-  const media = overrides.media ?? noMedia;
+  const mediaStore = new MediaStore(db, cipher, env.DATA_DIR, { maxBytes: env.MAX_UPLOAD_MB * 1_048_576, ttlMs: () => settings.get("mediaRetentionHours") * 3_600_000 });
+  const uploads = new UploadSessions(db, env.PUBLIC_BASE_URL);
+  const media: MediaResolver = overrides.media ?? mediaStore;
   const messaging = new MessagingService({ db, audit, settings, directory, connection, media, publicBaseUrl: env.PUBLIC_BASE_URL });
   bindEvents(connection, {
     directory, history, settings, logger,
@@ -74,5 +72,5 @@ export function createServices(env: Env, logger: Logger, overrides: { db?: Db; t
   const owner = new OwnerAuth(db, cipher, audit, { publicBaseUrl: env.PUBLIC_BASE_URL, setupToken: env.OWNER_SETUP_TOKEN, masterKeyB64: env.DATA_ENCRYPTION_KEY });
   const provider = createOidcProvider({ issuer: env.PUBLIC_BASE_URL, mcpUrl, cimdAllowedHosts: env.CIMD_ALLOWED_HOSTS, masterKeyB64: env.DATA_ENCRYPTION_KEY, db, cipher });
   const verifier = createTokenVerifier(provider, mcpUrl);
-  return { env, db, cipher, settings, audit, directory, history, transport, connection, media, messaging, owner, provider, verifier, mcpUrl };
+  return { env, db, cipher, settings, audit, directory, history, transport, connection, media, mediaStore, uploads, messaging, owner, provider, verifier, mcpUrl };
 }

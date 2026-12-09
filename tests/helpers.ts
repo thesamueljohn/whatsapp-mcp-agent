@@ -65,6 +65,9 @@ export class MockTransport implements WaTransport {
 }
 
 import { randomBytes as rb } from "node:crypto";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createApp } from "../src/app.js";
 import { loadEnv } from "../src/config/env.js";
 import { createServices } from "../src/services.js";
@@ -76,7 +79,7 @@ export function makeTestApp(opts: { media?: MediaResolver } = {}) {
   const env = loadEnv({
     NODE_ENV: "test",
     PUBLIC_BASE_URL: "http://localhost:3000",
-    DATA_DIR: "unused",
+    DATA_DIR: mkdtempSync(join(tmpdir(), "wa-test-")),
     DATA_ENCRYPTION_KEY: rb(32).toString("base64"),
     OWNER_SETUP_TOKEN: SETUP_TOKEN,
     LOG_LEVEL: "silent",

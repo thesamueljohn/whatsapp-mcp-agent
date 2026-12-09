@@ -31,3 +31,14 @@ One long-running Node 24 process (Express 5) hosts: the MCP endpoint (`/mcp`), a
 | 14 | Owner sessions: 12h, HttpOnly, SameSite=Lax, `__Host-` prefix over HTTPS; CSRF = HMAC(session) per form/header; Origin check on POST; TOTP replay-safe with 5-failure/15-min lockout. | Standard hardening for a single-owner admin surface. |
 
 Not yet built: media tools (`list_media`, `import_media_from_url`, `create_upload_session`) and approval-page image preview (Phase 4); dashboard SPA and WhatsApp pairing page (Phase 5).
+
+## Phase 4 decisions (media)
+| # | Decision | Reason |
+|---|---|---|
+| 15 | File type is decided from magic bytes, never from client MIME/filename. Allow-list: JPEG, PNG, GIF, WebP, PDF, DOCX/XLSX/PPTX, TXT, CSV. SVG/HTML/scripts/executables/arbitrary zips are refused. Stored display name gets its extension forced to the real type. | Blocks polyglot/active-content uploads and misleading names. |
+| 16 | Media files are encrypted at rest (AES-256-GCM, AAD = media id), stored at `DATA_DIR/media/<uuid>.bin`; paths derive only from random ids; integrity (SHA-256) is rechecked on every read and again before sending. | Private by default; path traversal impossible; swapped bytes after approval are caught. |
+| 17 | Upload links are single-use, 15 min, token stored hashed, **and** require the owner's signed-in session + CSRF. Oversize requests are drained (bounded) before the 413 so clients see the error. | A leaked link alone is useless. |
+| 18 | URL import: https-only, port 443, no credentials, blocklist of private/loopback/link-local/CGNAT/metadata/NAT64/6to4 ranges (v4+v6, incl. IPv4-mapped), and a `lookup` hook that validates the *same* addresses the socket connects to (no DNS-rebinding gap). Redirects re-validated per hop (max 3); size and time limits. | SSRF defence in depth. |
+| 19 | Retention: media TTL from setting (default 24 h); cleanup job deletes files + rows. | Minimise stored personal data. |
+
+Limitations: Google Drive import is not implemented (Drive "share" pages are not direct downloads); optional video/audio sending deferred until text/image/document flows are proven live. Native ChatGPT file parameters are not used; the upload-link flow is the cross-client path.

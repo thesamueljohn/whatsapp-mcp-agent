@@ -9,6 +9,7 @@ import type { Logger } from "pino";
 import { MCP_SCOPES } from "./auth/oidc.js";
 import { createMcpServer } from "./mcp/server.js";
 import type { Services } from "./services.js";
+import { mountMediaRoutes } from "./web/media-routes.js";
 import { mountOwnerRoutes } from "./web/owner-routes.js";
 
 const OIDC_PATHS = /^\/(auth|token|reg|jwks|me|session)(\/|$)|^\/\.well-known\/openid-configuration$/;
@@ -57,7 +58,9 @@ export function createApp(deps: { logger: Logger; services: Services }): Express
   app.get(["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"], (_req, res) => void res.json(prm));
 
   // Owner-facing pages (setup, login, consent, approval). Registered before the provider so /interaction is ours.
-  mountOwnerRoutes({ app, owner: services.owner, provider: services.provider, messaging: services.messaging, audit: services.audit, db: services.db, publicBaseUrl: services.env.PUBLIC_BASE_URL, logger });
+  const guards = mountOwnerRoutes({ app, owner: services.owner, provider: services.provider, messaging: services.messaging, audit: services.audit, db: services.db, publicBaseUrl: services.env.PUBLIC_BASE_URL, logger });
+
+  mountMediaRoutes({ app, needSession: guards.needSession, owner: services.owner, store: services.mediaStore, uploads: services.uploads, messaging: services.messaging, audit: services.audit, logger });
 
   // oidc-provider is a Koa app; it must see the raw request, so no Express body parsers run before it.
   const oidc = services.provider.callback();
