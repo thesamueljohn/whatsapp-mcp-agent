@@ -88,6 +88,10 @@ export class BaileysTransport implements WaTransport {
       if (u.qr) listener({ type: "qr", qr: u.qr });
       if (u.connection === "open") {
         listener({ type: "open", selfJid: sock.user?.id });
+        // Fetch every group's subject (names/search/send-by-name depend on it). Participant lists are not stored.
+        setTimeout(() => {
+          sock.groupFetchAllParticipating().then((all) => { const list = Object.values(all); log.info({ groups: list.length, named: list.filter((g) => g.subject).length }, "group names fetched"); groups(list); }, (err: unknown) => log.warn({ err }, "group name fetch failed"));
+        }, 5_000).unref();
         if (this.opts.needsContactNames?.()) {
           // Sessions paired without app-state sync never received saved contact names; fetch them once.
           setTimeout(() => {
@@ -123,6 +127,11 @@ export class BaileysTransport implements WaTransport {
             : [],
         ),
       });
+    // Group names are not part of chat sync; they come from group metadata. Map subjects onto chat names.
+    const groups = (list: { id?: string | null; subject?: string | null }[]) =>
+      chats(list.filter((g) => g.id && g.subject).map((g) => ({ id: g.id, name: g.subject })));
+    sock.ev.on("groups.upsert", groups);
+    sock.ev.on("groups.update", groups);
     sock.ev.on("chats.upsert", chats);
     sock.ev.on("chats.update", chats);
     sock.ev.on("messaging-history.set", (h) => {

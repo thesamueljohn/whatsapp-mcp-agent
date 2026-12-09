@@ -252,6 +252,18 @@ describe("contacts directory", () => {
     expect(d.search("NBL")[0]?.name).toBe("Tolu Brother");
   });
 
+  it("finds groups by subject and refuses to guess between similar names", () => {
+    const { d } = setup();
+    d.upsertChats([
+      { jid: "120363000000000001@g.us", name: "Family Gist" },
+      { jid: "120363000000000002@g.us", name: "Family Gist 2" },
+      { jid: "120363000000000003@g.us", name: "Choir 2026" },
+    ]);
+    expect(d.resolve("Choir 2026")).toMatchObject({ status: "resolved", recipient: { jid: "120363000000000003@g.us", isGroup: true } });
+    expect(d.resolve("Family Gist")).toMatchObject({ status: "resolved", recipient: { jid: "120363000000000001@g.us" } });
+    expect(d.resolve("Family")).toMatchObject({ status: "ambiguous" });
+  });
+
   it("lists recent chats newest first", () => {
     const { d } = setup();
     d.upsertChats([{ jid: "2348031111111@s.whatsapp.net", lastMessageAt: 10 }]);
