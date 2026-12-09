@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, fmtTime } from "../api";
 import { Card, useAction, usePoll } from "../ui";
 
-interface S { historySyncEnabled: boolean; messageRetentionDays: number; mediaRetentionHours: number; sendingDisabled: boolean; requireApproval: boolean; maxSendsPerHour: number; defaultRegion: string }
+interface S { historySyncEnabled: boolean; messageRetentionDays: number; mediaRetentionHours: number; sendingDisabled: boolean; requireApproval: boolean; maxSendsPerHour: number; maxBatchSize: number; maxBulkPerDay: number; defaultRegion: string }
 interface Client { clientId: string; name: string; grantedAt: number; scopes: string[] }
 interface Audit { id: number; ts: number; actor: string; action: string; target: string | null }
 
@@ -55,6 +55,8 @@ export function Settings({ notify, onChange }: { notify: (m: string, bad?: boole
 
       <Card title="Limits">
         {num("maxSendsPerHour", "Maximum messages sent per hour", 1, 200)}
+        {num("maxBatchSize", "Maximum recipients per bulk message", 1, 200)}
+        {num("maxBulkPerDay", "Maximum bulk recipients per day", 1, 500)}
         <label className="mt-2 block">
           <span className="mut">Default phone region (ISO country code)</span>
           <input className="input" maxLength={2} value={form.defaultRegion} onChange={(e) => setForm({ ...form, defaultRegion: e.target.value.toUpperCase() })} />
@@ -62,7 +64,7 @@ export function Settings({ notify, onChange }: { notify: (m: string, bad?: boole
       </Card>
 
       <div className="flex flex-wrap gap-2">
-        <button className="btn" disabled={busy} onClick={() => save({ historySyncEnabled: form.historySyncEnabled, messageRetentionDays: form.messageRetentionDays, mediaRetentionHours: form.mediaRetentionHours, maxSendsPerHour: form.maxSendsPerHour, defaultRegion: form.defaultRegion }, "Settings saved")}>Save settings</button>
+        <button className="btn" disabled={busy} onClick={() => save({ historySyncEnabled: form.historySyncEnabled, messageRetentionDays: form.messageRetentionDays, mediaRetentionHours: form.mediaRetentionHours, maxSendsPerHour: form.maxSendsPerHour, maxBatchSize: form.maxBatchSize, maxBulkPerDay: form.maxBulkPerDay, defaultRegion: form.defaultRegion }, "Settings saved")}>Save settings</button>
         {settings.data?.historySyncEnabled && !form.historySyncEnabled && (
           <button className="btn-bad" disabled={busy} onClick={() => save({ historySyncEnabled: false, purgeHistory: true }, "History disabled and deleted")}>Turn off and delete stored messages</button>
         )}

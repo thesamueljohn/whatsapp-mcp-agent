@@ -8,6 +8,8 @@ export interface AppSettings {
   requireApproval: boolean;
   sendingDisabled: boolean; // emergency kill switch
   maxSendsPerHour: number;
+  maxBatchSize: number;
+  maxBulkPerDay: number;
   defaultRegion: string;
 }
 
@@ -18,6 +20,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   requireApproval: true,
   sendingDisabled: false,
   maxSendsPerHour: 20,
+  maxBatchSize: 50,
+  maxBulkPerDay: 100,
   defaultRegion: "NG",
 };
 

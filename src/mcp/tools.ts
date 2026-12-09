@@ -240,6 +240,66 @@ export function registerTools(server: McpServer, deps: McpDeps, auth: AuthInfo |
   );
 
   server.registerTool(
+    "prepare_bulk_message",
+    {
+      title: "Prepare one message to many people or groups (does not send)",
+      description:
+        "Prepares the same message for several of the owner's contacts/groups. {name} and {first_name} are replaced per recipient. Sends nothing: the owner must ALWAYS confirm the recipient list in the dashboard (even when per-message approval is off); you cannot confirm it. Messages then go out slowly (30-90 s apart, within the hourly limit). " +
+        "If any recipient is ambiguous or unknown nothing is created; ask the user. Only use this when the user explicitly asks to message several recipients.",
+      inputSchema: z.object({
+        recipients: z.array(z.string().min(1).max(100)).min(1).max(200),
+        text: z.string().max(4096).optional(),
+        attachment_ids: z.array(z.string().max(64)).max(1).optional(),
+        send_as: z.enum(["auto", "image", "document", "video", "audio", "voice_note"]).optional(),
+      }),
+      outputSchema: out({ status: z.string() }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    guarded<{ recipients: string[]; text?: string; attachment_ids?: string[]; send_as?: SendAs }>("whatsapp:send", (a) => {
+      const r = services.batches.prepare({ recipients: a.recipients, text: a.text, attachmentIds: a.attachment_ids, sendAs: a.send_as }, actor);
+      if (r.status === "unresolved") return result({ status: "unresolved", problems: r.problems }, undefined, true);
+      if (r.status === "invalid") return result({ status: "invalid", error: r.error }, r.error, true);
+      const b = r.batch;
+      return result(
+        { status: "prepared", batch_id: b.batchId, total: b.total, recipients: b.recipients, confirm_url: b.confirmUrl },
+        `Batch of ${b.total} prepared - NOTHING sent. Ask the user to check the list and press confirm at ${b.confirmUrl} within one hour.
+
+${b.recipients.map((x) => `- ${x.name}`).join("\n")}`,
+      );
+    }),
+  );
+
+  server.registerTool(
+    "get_batch_status",
+    {
+      title: "Get bulk message status",
+      description: "Per-recipient status of a prepared or running bulk message.",
+      inputSchema: z.object({ batch_id: z.string().uuid() }),
+      outputSchema: out({ status: z.string() }),
+      annotations: READ,
+    },
+    guarded<{ batch_id: string }>("whatsapp:read", ({ batch_id }) => {
+      const b = services.batches.view(batch_id);
+      return b ? result({ ...b }) : result({ status: "not_found" }, "batch not found", true);
+    }),
+  );
+
+  server.registerTool(
+    "cancel_batch",
+    {
+      title: "Cancel a bulk message",
+      description: "Stops a bulk message; recipients not yet sent to will not receive it.",
+      inputSchema: z.object({ batch_id: z.string().uuid() }),
+      outputSchema: out({ status: z.string() }),
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    guarded<{ batch_id: string }>("whatsapp:send", ({ batch_id }) => {
+      const ok = services.batches.cancel(batch_id, actor);
+      return result({ status: ok ? "cancelled" : "not_cancellable" }, undefined, !ok);
+    }),
+  );
+
+  server.registerTool(
     "get_message_status",
     {
       title: "Get outgoing message status",

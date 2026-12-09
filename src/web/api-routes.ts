@@ -15,6 +15,8 @@ const settingsPatch = z
     sendingDisabled: z.boolean(),
     requireApproval: z.boolean(),
     maxSendsPerHour: z.number().int().min(1).max(200),
+    maxBatchSize: z.number().int().min(1).max(200),
+    maxBulkPerDay: z.number().int().min(1).max(500),
     defaultRegion: z.string().regex(/^[A-Z]{2}$/),
     purgeHistory: z.boolean(),
   })
@@ -125,6 +127,16 @@ export function mountApi(app: Express, s: Services, g: OwnerGuards, mcpUrl: stri
     res.status(ok ? 200 : 409).json({ ok });
   });
   app.post("/api/schedules/:id/cancel", read, (req, res) => void res.json({ ok: s.scheduler.cancel(String(req.params.id), "owner") }));
+
+  // ---- bulk batches ----
+  app.get("/api/batches", read, (_req, res) => void res.json({ items: s.batches.list() }));
+  app.post("/api/batches/:id/confirm", fresh, (req, res) => {
+    const r = s.batches.confirm(String(req.params.id), Number(req.body?.count), "owner");
+    res.status(r.ok ? 200 : 409).json(r.ok ? r : { ...r, error: r.reason });
+  });
+  app.post("/api/batches/:id/resume", fresh, (req, res) => void res.json({ ok: s.batches.resume(String(req.params.id), "owner") }));
+  app.post("/api/batches/:id/pause", read, (req, res) => void res.json({ ok: s.batches.pause(String(req.params.id), "owner") }));
+  app.post("/api/batches/:id/cancel", read, (req, res) => void res.json({ ok: s.batches.cancel(String(req.params.id), "owner") }));
 
   // ---- settings ----
   app.get("/api/settings", read, (_req, res) => void res.json(s.settings.all()));

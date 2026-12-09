@@ -12,7 +12,7 @@ const setup = () => {
   const db = openDb(join(dir, "app.db"));
   migrate(db);
   db.prepare("INSERT INTO settings (key, value, updated_at) VALUES ('k', '\"v\"', 1)").run();
-  db.prepare("INSERT INTO recipient_aliases (alias, jid, created_at) VALUES ('boss', 'x@s.whatsapp.net', 1)").run();
+  db.prepare("INSERT INTO recipient_aliases (alias, jid, created_at) VALUES ('boss-alias-marker', 'x@s.whatsapp.net', 1)").run();
   return { dir, db, cipher: newCipher() };
 };
 
@@ -21,12 +21,12 @@ describe("encrypted backups", () => {
     const { dir, db, cipher } = setup();
     const file = createBackup(db, cipher, join(dir, "backups"));
     expect(readFileSync(file, "utf8")).not.toContain("SQLite format");
-    expect(readFileSync(file).includes(Buffer.from("boss"))).toBe(false);
+    expect(readFileSync(file).includes(Buffer.from("boss-alias-marker"))).toBe(false);
     const target = join(dir, "restored", "app.db");
     restoreBackup(file, cipher, target);
     const r = openDb(target);
-    expect(r.prepare("SELECT alias FROM recipient_aliases").get()).toEqual({ alias: "boss" });
-    expect(r.prepare("SELECT count(*) c FROM schema_migrations").get()).toEqual({ c: 3 });
+    expect(r.prepare("SELECT alias FROM recipient_aliases").get()).toEqual({ alias: "boss-alias-marker" });
+    expect(r.prepare("SELECT count(*) c FROM schema_migrations").get()).toEqual({ c: 4 });
   });
 
   it("works while the source database is in use (WAL) and leaves no snapshot behind", () => {

@@ -43,6 +43,17 @@ export class ContactsDirectory {
     })();
   }
 
+  /** True if the jid is a synced contact or chat (not just a number somebody typed). */
+  isKnown(jid: string): boolean {
+    return this.db.prepare("SELECT 1 FROM contacts WHERE jid = ? UNION SELECT 1 FROM chats WHERE jid = ?").get(jid, jid) !== undefined;
+  }
+
+  /** Maps a LID chat id to its phone-number id when the mapping is known. */
+  canonicalJid(jid: string): string {
+    if (!jid.endsWith("@lid")) return jid;
+    return (this.db.prepare("SELECT jid FROM contacts WHERE lid = ?").get(jid) as { jid: string } | undefined)?.jid ?? jid;
+  }
+
   /** True once at least one address-book (saved) contact name has been received. */
   hasSavedNames(): boolean {
     return this.db.prepare("SELECT 1 FROM contacts WHERE display_name IS NOT NULL AND is_group = 0 LIMIT 1").get() !== undefined;
