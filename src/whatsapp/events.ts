@@ -3,13 +3,15 @@ import type { SettingsRepo } from "../database/settings.js";
 import type { ConnectionManager } from "./connection.js";
 import type { ContactsDirectory } from "./contacts.js";
 import type { HistoryStore } from "./history.js";
-import type { TransportEvent } from "./transport.js";
+import type { IncomingMessage, TransportEvent } from "./transport.js";
 
 export interface EventSinks {
   directory: ContactsDirectory;
   history: HistoryStore;
   settings: SettingsRepo;
   /** Called for delivery acknowledgements so the sender can update outgoing status (Phase 3). */
+  /** Called with live (non-history) messages, e.g. to reconcile sends of unknown outcome. */
+  onMessages?: (m: IncomingMessage[]) => void;
   onAck?: (e: Extract<TransportEvent, { type: "ack" }>) => void;
   logger: Logger;
 }
@@ -31,6 +33,7 @@ export function bindEvents(manager: ConnectionManager, sinks: EventSinks): void 
         case "messages":
           for (const m of e.messages) sinks.directory.touchChat(m.chatJid, m.ts);
           if (sinks.settings.get("historySyncEnabled")) sinks.history.insert(e.messages);
+          if (!e.history) sinks.onMessages?.(e.messages);
           break;
         case "ack":
           sinks.onAck?.(e);

@@ -274,7 +274,8 @@ describe("composition", () => {
   it("builds services with the real Baileys transport without opening a socket", async () => {
     const { createServices } = await import("../src/services.js");
     const { randomBytes } = await import("node:crypto");
-    const env = { NODE_ENV: "test", PORT: 0, PUBLIC_BASE_URL: "http://localhost", DATA_DIR: "x", DATA_ENCRYPTION_KEY: randomBytes(32).toString("base64"), LOG_LEVEL: "silent" } as const;
+    const { loadEnv } = await import("../src/config/env.js");
+    const env = loadEnv({ NODE_ENV: "test", PUBLIC_BASE_URL: "http://localhost", DATA_DIR: "x", DATA_ENCRYPTION_KEY: randomBytes(32).toString("base64"), LOG_LEVEL: "silent" });
     const s = createServices(env, silent, { db: newDb() });
     expect(s.transport.hasSession()).toBe(false);
     expect(s.connection.status().state).toBe("DISCONNECTED");

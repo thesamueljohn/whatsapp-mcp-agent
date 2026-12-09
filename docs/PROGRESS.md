@@ -17,5 +17,14 @@
 - [ ] Real pairing + live socket test (needs owner; requires auth-protected pairing page from Phases 3/5)
 - [ ] Send/ack reconciliation and idempotency (Phase 3 MessagingService)
 
+## Phase 3 — Auth + MCP (done locally, not yet pushed)
+- [x] MessagingService: immutable hash-bound drafts, owner-only approval, single-use approvals, idempotency, kill switch, hourly limit, UNKNOWN handling, ack monotonicity, reconciliation
+- [x] 10 MCP tools with correct annotations and per-token scope checks (media tools arrive in Phase 4)
+- [x] Embedded oidc-provider: DCR, CIMD (allow-listed), PKCE S256, RFC 8707 audience, revocation; discovery + RFC 9728 metadata
+- [x] Owner setup (token -> TOTP), login (TOTP; passkey code written), step-up, lockout, CSRF, consent + approval pages
+- [x] End-to-end tests: full OAuth flow -> MCP -> approval -> send; 67 tests pass
+- [ ] Passkey (WebAuthn) flow is implemented but untested in a real browser/authenticator
+- [ ] Verify with real clients (Claude, Claude Code, Codex) after deployment
+
 ## Blockers / needs owner
 - GitHub repo creation, Railway provisioning (cost approval), WhatsApp pairing, passkey enrollment, any real send.

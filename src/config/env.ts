@@ -11,6 +11,13 @@ const schema = z.object({
   DATA_ENCRYPTION_KEY: z
     .string()
     .refine((v) => Buffer.from(v, "base64").length === 32, "must be 32 bytes, base64-encoded"),
+  /** One-time secret that lets the owner enrol the first TOTP/passkey. Ignored once credentials exist. */
+  OWNER_SETUP_TOKEN: z.string().min(24).optional(),
+  /** Hosts whose OAuth Client ID Metadata Documents we will fetch (SSRF guard). */
+  CIMD_ALLOWED_HOSTS: z
+    .string()
+    .default("claude.ai,claude.com")
+    .transform((v) => v.split(",").map((h) => h.trim().toLowerCase()).filter(Boolean)),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
 });
 

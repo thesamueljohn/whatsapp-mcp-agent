@@ -100,7 +100,7 @@ CREATE TABLE approvals (
   id TEXT PRIMARY KEY,
   draft_id TEXT NOT NULL REFERENCES drafts(id),
   content_hash TEXT NOT NULL,
-  token_hash TEXT NOT NULL UNIQUE,
+  approved_by TEXT NOT NULL,
   approved_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
   consumed_at INTEGER
@@ -157,3 +157,17 @@ CREATE TABLE audit_log (
   detail TEXT
 );
 CREATE INDEX idx_audit_ts ON audit_log(ts DESC);
+
+CREATE TABLE owner_sessions (
+  id_hash TEXT PRIMARY KEY,
+  created_at INTEGER NOT NULL,
+  last_seen_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  stepup_until INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE secrets (
+  name TEXT PRIMARY KEY,
+  value_enc TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);

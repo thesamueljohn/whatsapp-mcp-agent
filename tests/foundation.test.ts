@@ -5,8 +5,7 @@ import { loadEnv } from "../src/config/env.js";
 import { Cipher } from "../src/security/crypto.js";
 import { openDb } from "../src/database/db.js";
 import { migrate } from "../src/database/migrate.js";
-import { createApp } from "../src/app.js";
-import { createLogger } from "../src/logger.js";
+import { makeTestApp } from "./helpers.js";
 
 const key = randomBytes(32).toString("base64");
 
@@ -46,25 +45,14 @@ describe("database", () => {
   });
 });
 
-describe("mcp spike", () => {
-  const app = createApp({ logger: createLogger("silent") });
-  const headers = { "content-type": "application/json", accept: "application/json, text/event-stream" };
-
-  it("serves health", async () => {
+describe("app shell", () => {
+  it("serves health, readiness and unauthenticated 401 on /mcp", async () => {
+    const { app } = makeTestApp();
     await request(app).get("/healthz").expect(200);
-  });
-
-  it("answers a 2025-era tools/call statelessly", async () => {
-    const init = await request(app).post("/mcp").set(headers).send({
-      jsonrpc: "2.0", id: 1, method: "initialize",
-      params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "t", version: "1" } },
-    });
-    expect(init.status).toBe(200);
-    expect(JSON.stringify(init.body) + init.text).toContain("whatsapp-agent");
-    const call = await request(app).post("/mcp").set(headers).send({
-      jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "ping", arguments: { message: "hi" } },
-    });
-    expect(call.status).toBe(200);
-    expect(JSON.stringify(call.body) + call.text).toContain("hi");
+    await request(app).get("/readyz").expect(200);
+    await request(app).get("/whatsapp/health").expect(200, /DISCONNECTED/);
+    const r = await request(app).post("/mcp").set("Host", "localhost").send({});
+    expect(r.status).toBe(401);
+    expect(r.headers["www-authenticate"]).toContain("resource_metadata");
   });
 });

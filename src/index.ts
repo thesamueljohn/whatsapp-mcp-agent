@@ -2,11 +2,13 @@ import { loadEnv } from "./config/env.js";
 import { createLogger } from "./logger.js";
 import { createServices } from "./services.js";
 import { createApp } from "./app.js";
+import { startMaintenance } from "./jobs/maintenance.js";
 
 const env = loadEnv();
 const logger = createLogger(env.LOG_LEVEL);
 const services = createServices(env, logger);
 
+startMaintenance(services, logger);
 const server = createApp({ logger, services }).listen(env.PORT, () => logger.info({ port: env.PORT }, "listening"));
 
 // Resume the linked-device session after a restart/deploy. With no stored session we wait for the

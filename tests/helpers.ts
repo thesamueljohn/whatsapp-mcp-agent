@@ -63,3 +63,26 @@ export class MockTransport implements WaTransport {
     this.listener?.(e);
   }
 }
+
+import { randomBytes as rb } from "node:crypto";
+import { createApp } from "../src/app.js";
+import { loadEnv } from "../src/config/env.js";
+import { createServices } from "../src/services.js";
+import type { MediaResolver } from "../src/media/types.js";
+
+export const SETUP_TOKEN = "setup-token-for-tests-0123456789";
+
+export function makeTestApp(opts: { media?: MediaResolver } = {}) {
+  const env = loadEnv({
+    NODE_ENV: "test",
+    PUBLIC_BASE_URL: "http://localhost:3000",
+    DATA_DIR: "unused",
+    DATA_ENCRYPTION_KEY: rb(32).toString("base64"),
+    OWNER_SETUP_TOKEN: SETUP_TOKEN,
+    LOG_LEVEL: "silent",
+  });
+  const transport = new MockTransport();
+  const services = createServices(env, silent, { db: newDb(), transport, media: opts.media });
+  const app = createApp({ logger: silent, services });
+  return { app, services, transport, env };
+}

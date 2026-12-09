@@ -18,3 +18,16 @@ One long-running Node 24 process (Express 5) hosts: the MCP endpoint (`/mcp`), a
 
 ## Schema
 `migrations/001_init.sql`: settings, wa_auth, contacts, chats, messages (opt-in), recipient_aliases, media, upload_sessions, drafts, approvals, outgoing_messages, idempotency_keys, owner_credentials, oauth_records, audit_log.
+
+## Phase 3 decisions
+| # | Decision | Reason |
+|---|---|---|
+| 8 | **Approval is a server-side record, not a token the model holds.** Only the owner-session route `POST /approve/:id/approve` (CSRF + fresh passkey/TOTP within 5 min) can create an approval. It is bound to SHA-256 over (recipient JID, type, text, caption, attachment hashes, document flag, quoted id), single-use, 10-min TTL, and re-verified inside the send transaction. | A model-supplied `approved=true` (or any tool argument) cannot authorise a send; the MCP bearer token cannot reach the approval route. |
+| 9 | `admin:manage` is **not** an OAuth scope. Admin actions need the owner session cookie. | MCP clients must never be able to pair, change settings or approve. OAuth scopes: `whatsapp:read`, `whatsapp:send`, `media:upload`. |
+| 10 | Opaque, revocable, audience-bound (`resource` = `/mcp`) access tokens verified in-process via `provider.AccessToken.find`. | Instant revocation; no JWT key distribution. |
+| 11 | CIMD fetching restricted to `CIMD_ALLOWED_HOSTS` (default claude.ai, claude.com); other clients register via DCR. | oidc-provider fetches the URL itself, so an allow-list is the SSRF guard. Owner still sees client name + redirect host on the consent page. |
+| 12 | A send whose outcome is unknown becomes `UNKNOWN`, is never auto-retried, and is reconciled only by a matching own-message echo from WhatsApp. If WhatsApp is disconnected *before* transmission, the claim is released for re-approval. | Prevents duplicates and false "delivered" claims. |
+| 13 | MCP server is built per request so tool access depends on the verified token's scopes; tool results for message contents carry an "untrusted data" notice. | Prompt-injection hygiene. |
+| 14 | Owner sessions: 12h, HttpOnly, SameSite=Lax, `__Host-` prefix over HTTPS; CSRF = HMAC(session) per form/header; Origin check on POST; TOTP replay-safe with 5-failure/15-min lockout. | Standard hardening for a single-owner admin surface. |
+
+Not yet built: media tools (`list_media`, `import_media_from_url`, `create_upload_session`) and approval-page image preview (Phase 4); dashboard SPA and WhatsApp pairing page (Phase 5).

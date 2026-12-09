@@ -1,0 +1,377 @@
+import { randomUUID } from "node:crypto";
+import type { Db } from "../database/db.js";
+import type { AuditLog } from "../database/audit.js";
+import type { SettingsRepo } from "../database/settings.js";
+import type { MediaResolver } from "../media/types.js";
+import { sha256Hex } from "../security/crypto.js";
+import { NotConnectedError, type ConnectionManager } from "../whatsapp/connection.js";
+import type { Candidate, ContactsDirectory } from "../whatsapp/contacts.js";
+import type { IncomingMessage, TransportEvent } from "../whatsapp/transport.js";
+
+export type DraftStatus =
+  | "DRAFT" | "AWAITING_APPROVAL" | "APPROVED" | "SUBMITTING" | "SUBMITTED"
+  | "DELIVERED" | "READ" | "FAILED" | "UNKNOWN" | "EXPIRED" | "REJECTED";
+
+export interface DraftRow {
+  id: string;
+  recipient_jid: string;
+  recipient_name: string;
+  message_type: "text" | "image" | "document";
+  text: string | null;
+  caption: string | null;
+  attachment_ids: string;
+  attachment_hashes: string;
+  send_as_document: number;
+  quoted_message_id: string | null;
+  content_hash: string;
+  status: DraftStatus;
+  created_at: number;
+  expires_at: number;
+}
+
+export interface PrepareInput {
+  recipientJid?: string;
+  recipient?: string;
+  text?: string;
+  caption?: string;
+  attachmentIds?: string[];
+  sendAsDocument?: boolean;
+  quotedMessageId?: string;
+}
+
+export type PrepareResult =
+  | { status: "prepared"; draft: DraftView }
+  | { status: "ambiguous"; candidates: Candidate[] }
+  | { status: "not_found" }
+  | { status: "invalid"; error: string };
+
+export interface DraftView {
+  draftId: string;
+  recipient: { jid: string; name: string; isGroup: boolean };
+  messageType: "text" | "image" | "document";
+  text: string | null;
+  caption: string | null;
+  attachments: { id: string; name: string; mime: string; size: number; sha256: string }[];
+  sendAsDocument: boolean;
+  status: DraftStatus;
+  expiresAt: number;
+  preview: string;
+  approvalUrl: string;
+}
+
+export type SendResult =
+  | { status: "SUBMITTED" | "DELIVERED" | "READ"; draftId: string; waMessageId: string; submittedAt: number; replay: boolean }
+  | { status: "UNKNOWN"; draftId: string; note: string }
+  | { status: "FAILED"; draftId: string; error: string }
+  | { status: "NOT_APPROVED" | "EXPIRED" | "BLOCKED" | "NOT_CONNECTED" | "SENDING"; draftId: string; reason: string; approvalUrl?: string };
+
+const DRAFT_TTL_MS = 15 * 60_000;
+const APPROVAL_TTL_MS = 10 * 60_000;
+const SEND_TIMEOUT_MS = 30_000;
+const MAX_TEXT = 4096;
+const RANK: Record<string, number> = { SUBMITTED: 1, DELIVERED: 2, READ: 3 };
+
+export interface MessagingDeps {
+  db: Db;
+  audit: AuditLog;
+  settings: SettingsRepo;
+  directory: ContactsDirectory;
+  connection: ConnectionManager;
+  media: MediaResolver;
+  publicBaseUrl: string;
+  sendTimeoutMs?: number;
+}
+
+/** The only code path that can transmit a message. Used by both MCP tools and dashboard routes. */
+export class MessagingService {
+  constructor(private readonly d: MessagingDeps) {}
+
+  static contentHash(f: { recipientJid: string; type: string; text: string | null; caption: string | null; attachmentHashes: string[]; sendAsDocument: boolean; quoted: string | null }): string {
+    return sha256Hex(JSON.stringify({ v: 1, ...f }));
+  }
+
+  private hashOf(r: DraftRow): string {
+    return MessagingService.contentHash({
+      recipientJid: r.recipient_jid, type: r.message_type, text: r.text, caption: r.caption,
+      attachmentHashes: JSON.parse(r.attachment_hashes), sendAsDocument: r.send_as_document === 1, quoted: r.quoted_message_id,
+    });
+  }
+
+  prepare(input: PrepareInput, actor: string): PrepareResult {
+    let jid = input.recipientJid;
+    let name: string | undefined;
+    let isGroup = false;
+    if (!jid) {
+      if (!input.recipient?.trim()) return { status: "invalid", error: "recipient or recipient_jid is required" };
+      const r = this.d.directory.resolve(input.recipient);
+      if (r.status === "none") return { status: "not_found" };
+      if (r.status === "ambiguous") return { status: "ambiguous", candidates: r.candidates };
+      jid = r.recipient.jid;
+      name = r.recipient.name;
+      isGroup = r.recipient.isGroup;
+    } else {
+      if (!/^[\w.:-]+@(s\.whatsapp\.net|g\.us|lid)$/.test(jid)) return { status: "invalid", error: "malformed recipient_jid" };
+      const known = this.d.directory.search(jid.split("@")[0]!, { limit: 5 }).find((c) => c.jid === jid);
+      name = known?.name ?? jid;
+      isGroup = jid.endsWith("@g.us");
+    }
+
+    const ids = input.attachmentIds ?? [];
+    if (ids.length > 1) return { status: "invalid", error: "only one attachment per message is supported" };
+    const text = input.text?.trim() || null;
+    const caption = input.caption?.trim() || null;
+    if ((text?.length ?? 0) > MAX_TEXT || (caption?.length ?? 0) > MAX_TEXT) return { status: "invalid", error: `text exceeds ${MAX_TEXT} characters` };
+    let type: "text" | "image" | "document" = "text";
+    const attachmentHashes: string[] = [];
+    if (ids.length === 0) {
+      if (!text) return { status: "invalid", error: "text is required when there is no attachment" };
+    } else {
+      const m = this.d.media.get(ids[0]!);
+      if (!m || m.expiresAt < Date.now()) return { status: "invalid", error: "attachment not found or expired" };
+      attachmentHashes.push(m.sha256);
+      type = m.mime.startsWith("image/") && !input.sendAsDocument ? "image" : "document";
+    }
+    const finalCaption = ids.length ? (caption ?? text) : null;
+    const finalText = ids.length ? null : text;
+    const now = Date.now();
+    const id = randomUUID();
+    const hash = MessagingService.contentHash({
+      recipientJid: jid, type, text: finalText, caption: finalCaption, attachmentHashes,
+      sendAsDocument: !!input.sendAsDocument, quoted: input.quotedMessageId ?? null,
+    });
+    this.d.db
+      .prepare(
+        `INSERT INTO drafts (id, recipient_jid, recipient_name, message_type, text, caption, attachment_ids, attachment_hashes, send_as_document, quoted_message_id, content_hash, status, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'AWAITING_APPROVAL', ?, ?)`,
+      )
+      .run(id, jid, name ?? jid, type, finalText, finalCaption, JSON.stringify(ids), JSON.stringify(attachmentHashes), input.sendAsDocument ? 1 : 0, input.quotedMessageId ?? null, hash, now, now + DRAFT_TTL_MS);
+    this.d.audit.record(actor, "draft.prepare", id, { recipient: jid, type, attachments: ids.length });
+    void isGroup;
+    return { status: "prepared", draft: this.view(id)! };
+  }
+
+  private row(id: string): DraftRow | undefined {
+    const r = this.d.db.prepare("SELECT * FROM drafts WHERE id = ?").get(id) as DraftRow | undefined;
+    if (r && r.expires_at < Date.now() && (r.status === "AWAITING_APPROVAL" || r.status === "APPROVED" || r.status === "DRAFT")) {
+      this.d.db.prepare("UPDATE drafts SET status = 'EXPIRED' WHERE id = ? AND status IN ('DRAFT','AWAITING_APPROVAL','APPROVED')").run(id);
+      r.status = "EXPIRED";
+    }
+    return r;
+  }
+
+  view(id: string): DraftView | undefined {
+    const r = this.row(id);
+    if (!r) return undefined;
+    const ids: string[] = JSON.parse(r.attachment_ids);
+    const attachments = ids.flatMap((i) => {
+      const m = this.d.media.get(i);
+      return m ? [{ id: m.id, name: m.originalName, mime: m.mime, size: m.size, sha256: m.sha256 }] : [];
+    });
+    const isGroup = r.recipient_jid.endsWith("@g.us");
+    const lines = [
+      `To: ${r.recipient_name}${isGroup ? " (group)" : ""} <${r.recipient_jid}>`,
+      r.message_type === "text" ? `Message: ${r.text}` : `Caption: ${r.caption ?? "(none)"}`,
+      ...attachments.map((a) => `Attachment: ${a.name} (${a.mime}, ${a.size} bytes) sent as ${r.message_type}`),
+      `Status: ${r.status}; expires ${new Date(r.expires_at).toISOString()}`,
+    ];
+    return {
+      draftId: r.id, recipient: { jid: r.recipient_jid, name: r.recipient_name, isGroup }, messageType: r.message_type,
+      text: r.text, caption: r.caption, attachments, sendAsDocument: r.send_as_document === 1, status: r.status,
+      expiresAt: r.expires_at, preview: lines.join("\n"), approvalUrl: `${this.d.publicBaseUrl}/approve/${r.id}`,
+    };
+  }
+
+  listPendingApprovals(): DraftView[] {
+    const rows = this.d.db.prepare("SELECT id FROM drafts WHERE status = 'AWAITING_APPROVAL' AND expires_at > ? ORDER BY created_at DESC").all(Date.now()) as { id: string }[];
+    return rows.map((r) => this.view(r.id)!);
+  }
+
+  /** Owner-only: callers must have authenticated the owner (session + step-up). Never reachable from MCP. */
+  approve(draftId: string, actor: string): { ok: true } | { ok: false; reason: string } {
+    const r = this.row(draftId);
+    if (!r) return { ok: false, reason: "draft not found" };
+    if (r.status !== "AWAITING_APPROVAL") return { ok: false, reason: `draft is ${r.status}` };
+    const hash = this.hashOf(r);
+    if (hash !== r.content_hash) return { ok: false, reason: "draft content integrity check failed" };
+    const now = Date.now();
+    this.d.db.transaction(() => {
+      this.d.db.prepare("INSERT INTO approvals (id, draft_id, content_hash, approved_by, approved_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)").run(randomUUID(), draftId, hash, actor, now, Math.min(now + APPROVAL_TTL_MS, r.expires_at));
+      this.d.db.prepare("UPDATE drafts SET status = 'APPROVED' WHERE id = ? AND status = 'AWAITING_APPROVAL'").run(draftId);
+    })();
+    this.d.audit.record(actor, "draft.approve", draftId);
+    return { ok: true };
+  }
+
+  reject(draftId: string, actor: string): boolean {
+    const ok = this.d.db.prepare("UPDATE drafts SET status = 'REJECTED' WHERE id = ? AND status IN ('AWAITING_APPROVAL','APPROVED')").run(draftId).changes > 0;
+    if (ok) this.d.audit.record(actor, "draft.reject", draftId);
+    return ok;
+  }
+
+  async send(draftId: string, actor: string, idempotencyKey?: string): Promise<SendResult> {
+    const db = this.d.db;
+    const r0 = this.row(draftId);
+    if (!r0) return { status: "FAILED", draftId, error: "draft not found" };
+    const approvalUrl = `${this.d.publicBaseUrl}/approve/${draftId}`;
+
+    if (idempotencyKey) {
+      const prior = db.prepare("SELECT draft_id FROM idempotency_keys WHERE key = ?").get(idempotencyKey) as { draft_id: string } | undefined;
+      if (prior && prior.draft_id !== draftId) return { status: "BLOCKED", draftId, reason: "idempotency key already used for a different draft" };
+      if (!prior) db.prepare("INSERT OR IGNORE INTO idempotency_keys (key, draft_id, created_at) VALUES (?, ?, ?)").run(idempotencyKey, draftId, Date.now());
+    }
+
+    // Replay / in-flight states never resend.
+    const existing = this.outcome(draftId, r0.status);
+    if (existing) return existing;
+
+    if (this.d.settings.get("sendingDisabled")) return { status: "BLOCKED", draftId, reason: "sending is disabled by the owner (kill switch)" };
+    if (r0.status === "EXPIRED") return { status: "EXPIRED", draftId, reason: "draft expired; prepare a new one" };
+    if (r0.status !== "APPROVED") return { status: "NOT_APPROVED", draftId, reason: `draft is ${r0.status}; the owner must approve it first`, approvalUrl };
+    const hourAgo = Date.now() - 3_600_000;
+    const sent = (db.prepare("SELECT count(*) n FROM outgoing_messages WHERE submitted_at > ?").get(hourAgo) as { n: number }).n;
+    if (sent >= this.d.settings.get("maxSendsPerHour")) return { status: "BLOCKED", draftId, reason: "hourly send limit reached" };
+    if (this.d.connection.status().state !== "CONNECTED") return { status: "NOT_CONNECTED", draftId, reason: `WhatsApp is ${this.d.connection.status().state}` };
+
+    // Verify attachment integrity before claiming the approval.
+    const ids: string[] = JSON.parse(r0.attachment_ids);
+    let media: Buffer | undefined;
+    let mediaInfo = ids[0] ? this.d.media.get(ids[0]) : undefined;
+    if (ids[0]) {
+      try {
+        media = await this.d.media.read(ids[0]);
+      } catch {
+        return { status: "FAILED", draftId, error: "attachment unavailable or expired" };
+      }
+      mediaInfo = this.d.media.get(ids[0]);
+      const expected: string[] = JSON.parse(r0.attachment_hashes);
+      if (!mediaInfo || sha256Hex(media) !== expected[0]) return { status: "BLOCKED", draftId, reason: "attachment changed since approval" };
+    }
+
+    // Atomically: consume exactly one valid approval bound to the current content hash, claim the draft.
+    const claimed = db.transaction((): boolean => {
+      const r = db.prepare("SELECT * FROM drafts WHERE id = ?").get(draftId) as DraftRow;
+      if (r.status !== "APPROVED" || r.expires_at < Date.now()) return false;
+      const hash = this.hashOf(r);
+      if (hash !== r.content_hash) return false;
+      const ap = db.prepare("SELECT id FROM approvals WHERE draft_id = ? AND content_hash = ? AND consumed_at IS NULL AND expires_at > ? ORDER BY approved_at DESC LIMIT 1").get(draftId, hash, Date.now()) as { id: string } | undefined;
+      if (!ap) return false;
+      if (db.prepare("UPDATE approvals SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL").run(Date.now(), ap.id).changes !== 1) return false;
+      db.prepare("UPDATE drafts SET status = 'SUBMITTING' WHERE id = ?").run(draftId);
+      db.prepare("INSERT INTO outgoing_messages (id, draft_id, status, updated_at) VALUES (?, ?, 'SUBMITTING', ?)").run(randomUUID(), draftId, Date.now());
+      return true;
+    }).immediate();
+    if (!claimed) {
+      const again = this.outcome(draftId, this.row(draftId)?.status ?? "FAILED");
+      return again ?? { status: "NOT_APPROVED", draftId, reason: "no valid approval for the current draft content", approvalUrl };
+    }
+    this.d.audit.record(actor, "message.send.begin", draftId, { recipient: r0.recipient_jid, type: r0.message_type });
+
+    try {
+      const opts = r0.quoted_message_id ? { quotedMessageId: r0.quoted_message_id } : undefined;
+      const call =
+        r0.message_type === "text"
+          ? this.d.connection.sendText(r0.recipient_jid, r0.text!, opts)
+          : this.d.connection.sendMedia(r0.recipient_jid, { kind: r0.message_type, data: media!, mime: mediaInfo!.mime, fileName: mediaInfo!.originalName, caption: r0.caption ?? undefined }, opts);
+      const res = await this.withTimeout(call);
+      const now = Date.now();
+      db.transaction(() => {
+        db.prepare("UPDATE outgoing_messages SET status = 'SUBMITTED', wa_message_id = ?, submitted_at = ?, updated_at = ? WHERE draft_id = ? AND status = 'SUBMITTING'").run(res.waMessageId, res.timestamp || now, now, draftId);
+        db.prepare("UPDATE drafts SET status = 'SUBMITTED' WHERE id = ? AND status = 'SUBMITTING'").run(draftId);
+      })();
+      this.d.audit.record(actor, "message.send.submitted", draftId, { waMessageId: res.waMessageId });
+      return { status: "SUBMITTED", draftId, waMessageId: res.waMessageId, submittedAt: res.timestamp || now, replay: false };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const now = Date.now();
+      if (err instanceof NotConnectedError) {
+        // Nothing was transmitted: release the claim so the owner can re-approve.
+        db.transaction(() => {
+          db.prepare("DELETE FROM outgoing_messages WHERE draft_id = ? AND status = 'SUBMITTING'").run(draftId);
+          db.prepare("UPDATE drafts SET status = 'AWAITING_APPROVAL' WHERE id = ?").run(draftId);
+        })();
+        this.d.audit.record(actor, "message.send.not_connected", draftId);
+        return { status: "NOT_CONNECTED", draftId, reason: msg };
+      }
+      // Outcome indeterminate (timeout / transport error mid-send): never auto-resend.
+      db.transaction(() => {
+        db.prepare("UPDATE outgoing_messages SET status = 'UNKNOWN', error = ?, submitted_at = ?, updated_at = ? WHERE draft_id = ? AND status = 'SUBMITTING'").run(msg.slice(0, 300), now, now, draftId);
+        db.prepare("UPDATE drafts SET status = 'UNKNOWN' WHERE id = ? AND status = 'SUBMITTING'").run(draftId);
+      })();
+      this.d.audit.record(actor, "message.send.unknown", draftId, { error: msg.slice(0, 200) });
+      return { status: "UNKNOWN", draftId, note: "The send outcome could not be confirmed. It was NOT retried. Check the chat in WhatsApp before preparing a new message." };
+    }
+  }
+
+  private withTimeout<T>(p: Promise<T>): Promise<T> {
+    const ms = this.d.sendTimeoutMs ?? SEND_TIMEOUT_MS;
+    return new Promise<T>((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error(`send timed out after ${ms}ms`)), ms);
+      p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+    });
+  }
+
+  private outcome(draftId: string, status: DraftStatus): SendResult | null {
+    if (status === "SUBMITTING") return { status: "SENDING", draftId, reason: "a send for this draft is already in progress" };
+    if (status === "UNKNOWN") return { status: "UNKNOWN", draftId, note: "Earlier send outcome is unknown; it was not retried." };
+    if (status === "SUBMITTED" || status === "DELIVERED" || status === "READ") {
+      const o = this.d.db.prepare("SELECT wa_message_id, submitted_at FROM outgoing_messages WHERE draft_id = ?").get(draftId) as { wa_message_id: string; submitted_at: number };
+      return { status, draftId, waMessageId: o.wa_message_id, submittedAt: o.submitted_at, replay: true };
+    }
+    if (status === "REJECTED") return { status: "BLOCKED", draftId, reason: "draft was rejected by the owner" };
+    return null;
+  }
+
+  /** Honest status: only reports DELIVERED/READ when an acknowledgement was actually received. */
+  getStatus(draftId: string) {
+    const r = this.row(draftId);
+    if (!r) return undefined;
+    const o = this.d.db.prepare("SELECT wa_message_id, status, error, submitted_at, delivered_at, read_at FROM outgoing_messages WHERE draft_id = ?").get(draftId) as
+      | { wa_message_id: string | null; status: string; error: string | null; submitted_at: number | null; delivered_at: number | null; read_at: number | null }
+      | undefined;
+    return { draftId, status: o?.status ?? r.status, waMessageId: o?.wa_message_id ?? null, submittedAt: o?.submitted_at ?? null, deliveredAt: o?.delivered_at ?? null, readAt: o?.read_at ?? null, error: o?.error ?? null };
+  }
+
+  history(limit = 20, offset = 0) {
+    const rows = this.d.db.prepare(
+      `SELECT d.id draft_id, d.recipient_name, d.recipient_jid, d.message_type, substr(COALESCE(d.text, d.caption, ''), 1, 200) preview, o.status, o.wa_message_id, o.submitted_at, d.created_at
+       FROM drafts d LEFT JOIN outgoing_messages o ON o.draft_id = d.id ORDER BY d.created_at DESC LIMIT ? OFFSET ?`,
+    ).all(Math.min(limit, 100), offset) as Record<string, unknown>[];
+    return rows.map((r) => ({
+      draftId: r.draft_id, recipientName: r.recipient_name, recipientJid: r.recipient_jid, type: r.message_type, preview: r.preview,
+      status: r.status ?? (this.row(r.draft_id as string)?.status ?? "UNKNOWN"), waMessageId: r.wa_message_id ?? null, submittedAt: r.submitted_at ?? null, createdAt: r.created_at,
+    }));
+  }
+
+  /** Applies delivery/read acknowledgements. Status only moves forward. */
+  handleAck(e: Extract<TransportEvent, { type: "ack" }>): void {
+    const db = this.d.db;
+    const o = db.prepare("SELECT draft_id, status FROM outgoing_messages WHERE wa_message_id = ?").get(e.waMessageId) as { draft_id: string; status: string } | undefined;
+    if (!o) return;
+    const now = Date.now();
+    if (e.status === "failed" && o.status === "SUBMITTED") {
+      db.prepare("UPDATE outgoing_messages SET status='FAILED', error='WhatsApp reported a failure', updated_at=? WHERE draft_id=?").run(now, o.draft_id);
+      db.prepare("UPDATE drafts SET status='FAILED' WHERE id=?").run(o.draft_id);
+      return;
+    }
+    const next = e.status === "delivered" ? "DELIVERED" : e.status === "read" ? "READ" : null;
+    if (!next || (RANK[next] ?? 0) <= (RANK[o.status] ?? 0)) return;
+    db.prepare(`UPDATE outgoing_messages SET status=?, ${next === "DELIVERED" ? "delivered_at" : "read_at"}=?, updated_at=? WHERE draft_id=?`).run(next, now, now, o.draft_id);
+    db.prepare("UPDATE drafts SET status=? WHERE id=?").run(next, o.draft_id);
+  }
+
+  /** If a send's outcome was UNKNOWN, an own-message echo from WhatsApp that matches it resolves it. */
+  reconcile(messages: IncomingMessage[]): void {
+    const db = this.d.db;
+    const unknown = db.prepare(
+      `SELECT o.draft_id, o.submitted_at, d.recipient_jid, d.text, d.caption FROM outgoing_messages o JOIN drafts d ON d.id = o.draft_id WHERE o.status = 'UNKNOWN'`,
+    ).all() as { draft_id: string; submitted_at: number | null; recipient_jid: string; text: string | null; caption: string | null }[];
+    for (const u of unknown) {
+      const m = messages.find((x) => x.fromMe && x.chatJid === u.recipient_jid && (x.text ?? null) === (u.text ?? u.caption) && x.ts >= (u.submitted_at ?? 0) - 10_000);
+      if (!m) continue;
+      const now = Date.now();
+      db.prepare("UPDATE outgoing_messages SET status='SUBMITTED', wa_message_id=?, error=NULL, updated_at=? WHERE draft_id=? AND status='UNKNOWN'").run(m.id, now, u.draft_id);
+      db.prepare("UPDATE drafts SET status='SUBMITTED' WHERE id=? AND status='UNKNOWN'").run(u.draft_id);
+      this.d.audit.record("system", "message.reconciled", u.draft_id, { waMessageId: m.id });
+    }
+  }
+}
