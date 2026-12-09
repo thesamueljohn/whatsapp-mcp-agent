@@ -1,8 +1,126 @@
 # WhatsApp Agent
 
-Personal single-user WhatsApp MCP connector (unofficial, built on Baileys). Work in progress; see `docs/PROGRESS.md`.
+A **private, single-user** WhatsApp connector for AI assistants (Claude, Claude Code, ChatGPT, Codex and any MCP client). You say "send John a message asking if he's free"; the assistant finds the contact, drafts the message, **you approve the exact text in your own browser**, and only then is it sent. Text, images and documents are supported.
 
+It is not a bot, a marketing tool or a multi-user service. No LLM API is used: your AI assistant supplies the intelligence, this server supplies deterministic tools.
+
+> **Unofficial integration.** It uses [Baileys](https://github.com/WhiskeySockets/Baileys), a reverse-engineered WhatsApp Web client. WhatsApp can change its protocol (breaking the connector) and may restrict accounts that it considers automated. Keep usage personal and low-volume. There is no bulk messaging, scraping or evasion functionality, and none will be added. You use this at your own risk.
+
+## How sending stays safe
+
+1. `prepare_message` creates an immutable draft. It **sends nothing**.
+2. Only **you**, signed in with a passkey or authenticator code, can approve it, on a page that shows the recipient, text and attachment.
+3. The approval is bound to the exact recipient, text and file hashes, is single-use, and expires in 10 minutes. Nothing the AI sends (such as `approved: true`) can authorise a message; the AI's token cannot reach the approval route.
+4. `send_approved_message` re-verifies everything inside a database transaction. Repeated calls never send twice. If an outcome is unknown it is reported as `UNKNOWN` and **never retried**.
+5. A kill switch in the dashboard blocks all sending instantly.
+
+## Tools exposed over MCP (`https://<your-domain>/mcp`)
+
+`get_connection_status`, `search_contacts`, `search_chats`, `list_recent_chats`, `get_recent_messages`, `search_messages`, `prepare_message`, `send_approved_message`, `get_message_status`, `get_send_history`, `create_upload_session`, `import_media_from_url`, `list_media`. Read-only tools are annotated read-only. Message contents are returned as untrusted data.
+
+OAuth scopes: `whatsapp:read`, `whatsapp:send`, `media:upload`. Administration (pairing, settings, approvals) is **only** available to your signed-in browser session, never to an AI client.
+
+## Local development
+
+Requires Node 24.
+
+```powershell
+npm ci --ignore-scripts
+npm --prefix dashboard ci --ignore-scripts
+copy .env.example .env      # then set DATA_ENCRYPTION_KEY and OWNER_SETUP_TOKEN (see below)
+npm run build:all
+npm start
 ```
-cp .env.example .env   # then set DATA_ENCRYPTION_KEY
-npm ci && npm run dev
+
+Generate secrets:
+
+```powershell
+node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"   # DATA_ENCRYPTION_KEY
+node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))" # OWNER_SETUP_TOKEN
 ```
+
+Useful commands: `npm run typecheck`, `npm run lint`, `npm test`, `npm run dev`. For UI work without touching WhatsApp set `DEV_MOCK_WHATSAPP=1` (refused in production).
+
+## Environment variables
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `PUBLIC_BASE_URL` | yes | Public origin, e.g. `https://agent.up.railway.app` (must be `https` in production) |
+| `DATA_ENCRYPTION_KEY` | yes | 32 random bytes, base64. Encrypts the WhatsApp session, messages, media, OAuth records and backups. **Losing it makes all stored data and backups unreadable.** Keep a copy in a password manager. |
+| `OWNER_SETUP_TOKEN` | first run | >= 24 chars. Lets you enrol your authenticator on `/setup`. Ignored after enrolment; you may delete it. |
+| `DATA_DIR` | no | Persistent directory (default `./data`; `/data` in Docker) |
+| `PORT` | no | Default 3000 |
+| `CIMD_ALLOWED_HOSTS` | no | Hosts allowed to supply OAuth client metadata (default `claude.ai,claude.com`) |
+| `MAX_UPLOAD_MB` | no | Default 16 |
+| `LOG_LEVEL` | no | Default `info` |
+
+Never commit `.env`, `data/`, databases, media, QR codes or tokens (they are git-ignored; CI runs secret scanning).
+
+## Deploy on Railway
+
+Requirements: one **always-on** service and a **persistent volume** at `/data`. Do not enable Serverless / App Sleeping, which would disconnect WhatsApp. Estimated cost: about **US$5-8 per month** (Hobby plan $5 including $5 of usage, plus roughly $0.15/GB-month for the volume). Check current pricing before you start.
+
+```powershell
+railway login
+railway init                                   # create the project
+railway volume add --mount-path /data
+railway variable set PUBLIC_BASE_URL=https://<your-domain> DATA_ENCRYPTION_KEY=<key> OWNER_SETUP_TOKEN=<token>
+railway domain                                 # generates https://<name>.up.railway.app - then set PUBLIC_BASE_URL to it
+railway up
+```
+
+Then, in the Railway dashboard: confirm the volume is mounted at `/data`, Serverless is **off**, and there is one replica. To avoid two instances briefly holding the same WhatsApp session during a redeploy, set the deployment overlap to 0 (Railway's `RAILWAY_DEPLOYMENT_OVERLAP_SECONDS=0`; verify the variable name in Railway's docs) and allow a short draining period.
+
+Deploying from GitHub: connect the repo to the service and enable "wait for CI" so `main` deploys only after CI passes.
+
+### First-time setup
+
+1. Open `https://<domain>/setup`, enter `OWNER_SETUP_TOKEN`, scan the QR with an authenticator app, enter the code.
+2. Open `/security` and add a passkey (recommended).
+3. Dashboard > **Pairing** > Connect. In WhatsApp: *Settings > Linked devices > Link a device*, scan the QR. The session is stored encrypted on the volume and survives restarts and deploys.
+4. Add the connector in your AI client (see `docs/CLIENTS.md`).
+
+### Self-hosting on a VPS
+
+`docker-compose.yml` runs the app plus Caddy for automatic HTTPS. Set `DOMAIN` and the variables above in `.env`, then `docker compose up -d --build`.
+
+## Backups and restore
+
+Every 24 hours the server writes an encrypted, consistent snapshot of the database to `DATA_DIR/backups` (newest 7 kept). Backups use `DATA_ENCRYPTION_KEY`. They live on the same volume, so **also copy them off the volume** (e.g. `railway volume files` / `railway ssh`) to survive volume loss. Media files are temporary and not backed up.
+
+Restore (stop the service first):
+
+```powershell
+node dist/cli/restore.js                   # newest backup -> DATA_DIR/app.db (refuses to overwrite)
+node dist/cli/restore.js <file> --force    # specific backup, replacing the current database
+```
+
+## Troubleshooting
+
+| Symptom | Cause / fix |
+|---|---|
+| Dashboard says **LOGGED OUT** | You removed the device in WhatsApp, or WhatsApp revoked it. The server will not retry. Pairing > Re-pair. |
+| State **ERROR: Session replaced** | Another instance is using the same session (e.g. overlapping deploy or a second copy). Stop the other one, then Reconnect. |
+| Stuck **RECONNECTING** | Network or WhatsApp outage; it backs off up to 60 s. Check `lastError` on the Overview. |
+| A send shows **UNKNOWN** | The connection dropped mid-send. Check the chat in WhatsApp, then prepare a new message if needed. It is never auto-retried. |
+| Cannot sign in after changing domain | Passkeys are bound to the domain. Use your authenticator code, then add a new passkey. |
+| 421 Misdirected request | You reached the server by a hostname other than `PUBLIC_BASE_URL`. |
+| Connector cannot authenticate | `PUBLIC_BASE_URL` must exactly match the URL you gave the AI client, over `https`. |
+
+## Security summary
+
+- Authenticator/passkey owner login, lockout, CSRF protection, same-origin checks, `__Host-` secure cookies, security headers, rate limits, audit log.
+- Embedded OAuth server ([oidc-provider](https://github.com/panva/node-oidc-provider)): PKCE, audience-bound revocable tokens, dynamic client registration, allow-listed client-metadata fetching.
+- Everything sensitive is encrypted at rest (AES-256-GCM): WhatsApp session, message history (opt-in, bounded), uploaded files, OAuth records, backups.
+- Uploads: content-sniffed allow-list, size limits, single-use owner-authenticated links, SSRF-safe URL import (private/metadata addresses blocked, DNS-rebinding safe, redirects re-validated).
+- Dependencies are exact-pinned with a committed lockfile; CI runs type checks, lint, tests, audits, secret scanning and a container smoke test; Dependabot opens update PRs.
+
+## Known limitations
+
+- Unofficial WhatsApp access (see the warning at the top). Not suitable for anything business-critical.
+- Only messages synced to this server are searchable; message history is **off by default** and is never complete.
+- Passkey (WebAuthn) support is implemented but has only been tested with automated tests, not every authenticator.
+- Google Drive import, video and audio sending are not implemented.
+- Single instance and SQLite by design; the storage and WhatsApp layers sit behind interfaces so PostgreSQL or the official WhatsApp API could replace them.
+
+See `docs/ARCHITECTURE.md` for design decisions and `docs/PROGRESS.md` for status.

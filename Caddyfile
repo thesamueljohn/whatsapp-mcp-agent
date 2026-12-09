@@ -1,0 +1,7 @@
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:3000 {
+		# Long-lived MCP streams (SSE) must not be buffered or cut off.
+		flush_interval -1
+	}
+}

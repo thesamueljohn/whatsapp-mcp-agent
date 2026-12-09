@@ -14,7 +14,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "build:dashboard": "npm --prefix dashboard ci && npm --prefix dashboard run build",
+    "build:dashboard": "npm --prefix dashboard ci --ignore-scripts && npm --prefix dashboard run build",
     "build:all": "npm run build && npm run build:dashboard"
   },
   "dependencies": {

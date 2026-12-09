@@ -53,6 +53,12 @@ export function createApp(deps: { logger: Logger; services: Services }): Express
     res.json({ state: s.state, pairingRequired: s.pairingRequired, lastConnectedAt: s.lastConnectedAt });
   });
 
+  // In production only our own domain may be addressed: OAuth metadata and redirects are built from the request host,
+  // so an unexpected Host header must never be reflected into them. (Health probes above are exempt.)
+  if (services.env.NODE_ENV === "production") {
+    app.use((req, res, next) => (req.hostname.toLowerCase() === base.hostname.toLowerCase() ? next() : void res.status(421).type("text").send("Misdirected request")));
+  }
+
   // ---- OAuth discovery for MCP clients ----
   const prm = {
     resource: services.mcpUrl,

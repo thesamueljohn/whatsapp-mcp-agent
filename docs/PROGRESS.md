@@ -43,5 +43,16 @@
 - [ ] Passkey registration/login still untested with a real authenticator
 - [ ] Encrypted backups + restore script (Phase 6)
 
+## Phase 6 — Deployment artefacts (done locally; NOT yet pushed or deployed)
+- [x] Encrypted daily backups (VACUUM INTO + AES-GCM, keep 7) and restore CLI, tested (wrong key, tamper, non-db, overwrite refusal)
+- [x] Dockerfile (multi-stage, non-root, healthcheck, exec-form CMD), docker-compose + Caddy for VPS, railway.toml, .dockerignore
+- [x] CI: typecheck, lint, tests, build, dashboard build, npm audit, gitleaks, container smoke test; Dependabot
+- [x] Production Host guard (421) so OAuth metadata can only use the configured domain
+- [x] README: setup, env vars, Railway + VPS deploy, backups, troubleshooting, limitations
+- [x] Fixed: .gitignore `media/` had excluded src/media from every commit; patterns now anchored
+- [ ] Docker image build NOT verified locally (no Docker); first verification happens in CI
+- [ ] Push to private GitHub repo (needs owner approval)
+- [ ] Railway provisioning (needs owner cost approval)
+
 ## Blockers / needs owner
 - GitHub repo creation, Railway provisioning (cost approval), WhatsApp pairing, passkey enrollment, any real send.

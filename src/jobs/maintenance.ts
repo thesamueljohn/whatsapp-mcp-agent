@@ -1,5 +1,7 @@
 import type { Logger } from "pino";
+import { join } from "node:path";
 import type { Services } from "../services.js";
+import { createBackup, lastBackupTime } from "./backup.js";
 
 /** Periodic housekeeping: expired sessions/tokens/drafts and message-history retention. Returns a stop function. */
 export function startMaintenance(s: Services, logger: Logger, everyMs = 5 * 60_000): () => void {
@@ -15,8 +17,18 @@ export function startMaintenance(s: Services, logger: Logger, everyMs = 5 * 60_0
       logger.error({ err }, "maintenance failed");
     }
   };
+  const backupDir = join(s.env.DATA_DIR, "backups");
+  const backupIfDue = () => {
+    try {
+      const lastTs = lastBackupTime(backupDir);
+      if (!(Date.now() - lastTs < 24 * 3600_000)) logger.info({ file: createBackup(s.db, s.cipher, backupDir) }, "backup created");
+    } catch (err) {
+      logger.error({ err }, "backup failed");
+    }
+  };
   run();
-  const t = setInterval(run, everyMs);
+  setTimeout(backupIfDue, 60_000).unref();
+  const t = setInterval(() => { run(); backupIfDue(); }, everyMs);
   t.unref();
   return () => clearInterval(t);
 }

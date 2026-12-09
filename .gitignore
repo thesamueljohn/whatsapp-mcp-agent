@@ -5,12 +5,12 @@ dashboard/dist/
 .env
 .env.*
 !.env.example
-data/
+/data/
 *.db
 *.db-wal
 *.db-shm
 *.sqlite*
-backups/
-media/
+/backups/
+/media/
 *.log
 .DS_Store
