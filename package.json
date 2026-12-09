@@ -23,7 +23,7 @@
     "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/server": "2.5.0",
     "@simplewebauthn/server": "14.2.0",
-    "baileys": "7.0.2",
+    "baileys": "7.1.0",
     "better-sqlite3": "13.2.0",
     "busboy": "1.6.0",
     "cookie-parser": "1.4.7",
