@@ -8,5 +8,14 @@
 - [ ] Verify the 2026-07-28 (modern, stateless) request path and MCP Inspector / Claude Code against the spike
 - [ ] CI workflow, Dockerfile (Docker is not installed locally; verified in CI)
 
+## Phase 2 — WhatsApp engine (done locally, not yet pushed)
+- [x] Baileys pinned at exact 7.0.2 (7.1.x/7.2.0 are <1 week old; revisit after soak)
+- [x] Encrypted SQLite auth store covering all v7 key types (round-trip + wrong-key tests)
+- [x] Connection state machine: single socket, backoff+jitter, no retry after logout/replaced, QR in memory only, pairing-cycle cap
+- [x] Contacts directory: LID<->PN merge, NG normalisation, aliases, never guesses between candidates; opt-in encrypted history
+- [x] Composition root, /whatsapp/health, graceful shutdown; 34 tests pass
+- [ ] Real pairing + live socket test (needs owner; requires auth-protected pairing page from Phases 3/5)
+- [ ] Send/ack reconciliation and idempotency (Phase 3 MessagingService)
+
 ## Blockers / needs owner
 - GitHub repo creation, Railway provisioning (cost approval), WhatsApp pairing, passkey enrollment, any real send.
