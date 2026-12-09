@@ -50,8 +50,8 @@
 - [x] Production Host guard (421) so OAuth metadata can only use the configured domain
 - [x] README: setup, env vars, Railway + VPS deploy, backups, troubleshooting, limitations
 - [x] Fixed: .gitignore `media/` had excluded src/media from every commit; patterns now anchored
-- [ ] Docker image build NOT verified locally (no Docker); first verification happens in CI
-- [ ] Push to private GitHub repo (needs owner approval)
+- [x] Pushed to private repo github.com/thesamueljohn/whatsapp-mcp-agent (owner-approved). CI green on main: Linux install, typecheck, lint, 140 tests, dashboard build, audits, gitleaks, Docker build + container smoke test incl. clean SIGTERM exit
+- [x] CI initially failed on invalid flow-style YAML (`${{ }}` inside {}); fixed
 - [ ] Railway provisioning (needs owner cost approval)
 
 ## Blockers / needs owner
