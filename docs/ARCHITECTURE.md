@@ -46,8 +46,8 @@ Limitations: Google Drive import is not implemented (Drive "share" pages are not
 ## Phase 5 decisions (dashboard)
 | # | Decision | Reason |
 |---|---|---|
-| 20 | Dashboard = React 19 + Vite 8 + Tailwind 4 SPA (hash-routed), served from  only to a signed-in owner; hashed assets under . All data via , owner session + CSRF header only (an MCP bearer token gets 401). | No client secrets in the browser; same trust boundary as the approval pages. |
+| 20 | Dashboard = React 19 + Vite 8 + Tailwind 4 SPA (hash-routed), served from `/` only to a signed-in owner; hashed assets under `/dash`. All data via `/api/*`, owner session + CSRF header only (an MCP bearer token gets 401). | No client secrets in the browser; same trust boundary as the approval pages. |
 | 21 | "Fresh" authentication (passkey/TOTP within 5 min) is required for: approving a message, resetting the WhatsApp session, pairing codes, revoking clients, and any settings change except **engaging** the kill switch (always immediate). Re-enabling sending needs fresh auth. | Fail-safe asymmetry: stopping is easy, resuming is deliberate. |
-| 22 |  (not no-referrer). | Browsers send  on same-origin form posts under no-referrer, which our CSRF origin check rightly rejects; found by driving the real UI. |
-| 23 | Tailwind's native oxide bindings are pinned as optionalDependencies (win32-x64, linux-x64-gnu) plus . | npm can skip optional native bindings, leaving only the WASM scanner, which silently generated no utility classes. |
-| 24 |  swaps in a fake transport for UI work; refused when NODE_ENV=production. | Verify UI without contacting WhatsApp. |
+| 22 | `Referrer-Policy: same-origin` (not `no-referrer`). | Under no-referrer browsers send `Origin: null` on same-origin form posts, which our CSRF origin check rightly rejects. Found only by driving the real UI; covered by a regression test. |
+| 23 | Tailwind's native oxide bindings are pinned as `optionalDependencies` (win32-x64, linux-x64-gnu) plus an explicit `@source`. | npm can skip optional native bindings, leaving only the WASM scanner, which silently generated no utility classes. |
+| 24 | `DEV_MOCK_WHATSAPP=1` swaps in a fake transport for UI work; refused when `NODE_ENV=production`. | Verify the UI without contacting WhatsApp. |
