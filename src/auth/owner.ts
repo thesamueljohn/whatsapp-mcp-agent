@@ -228,15 +228,29 @@ export class OwnerAuth {
       userID: new TextEncoder().encode("owner"),
       attestationType: "none",
       excludeCredentials: this.creds("passkey").map((c) => ({ id: c.data.id as string })),
-      authenticatorSelection: { residentKey: "preferred", userVerification: "preferred" },
+      // A passkey alone signs the owner in, so the authenticator must verify the user (PIN/biometric).
+      authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
     });
     return { options: opts, challengeId: this.putChallenge("reg", opts.challenge) };
   }
   async verifyRegistration(challengeId: string, response: RegistrationResponseJSON): Promise<boolean> {
     const challenge = this.takeChallenge(challengeId, "reg");
-    if (!challenge) return false;
-    const v = await verifyRegistrationResponse({ response, expectedChallenge: challenge, expectedOrigin: this.origin, expectedRPID: this.rpID }).catch(() => null);
-    if (!v?.verified) return false;
+    if (!challenge) {
+      this.audit.record("system", "owner.passkey.register_failed", undefined, { reason: "challenge missing or expired" });
+      return false;
+    }
+    let reason = "not verified";
+    const v = await verifyRegistrationResponse({
+      response, expectedChallenge: challenge, expectedOrigin: this.origin, expectedRPID: this.rpID, requireUserVerification: true,
+    }).catch((e: unknown) => {
+      reason = e instanceof Error ? e.message.slice(0, 200) : "error";
+      return null;
+    });
+    if (!v?.verified) {
+      // Reason is a library validation message (no secrets); recorded so a failure is diagnosable.
+      this.audit.record("system", "owner.passkey.register_failed", undefined, { reason, expectedOrigin: this.origin, rpID: this.rpID });
+      return false;
+    }
     const c = v.registrationInfo.credential;
     const data: PasskeyData = { id: c.id, publicKey: Buffer.from(c.publicKey).toString("base64url"), counter: c.counter, transports: c.transports };
     this.saveCred(`passkey-${sha256Hex(c.id).slice(0, 16)}`, "passkey", data);
@@ -246,7 +260,7 @@ export class OwnerAuth {
   async authenticationOptions() {
     const opts = await generateAuthenticationOptions({
       rpID: this.rpID,
-      userVerification: "preferred",
+      userVerification: "required",
       allowCredentials: this.creds("passkey").map((c) => ({ id: c.data.id as string, transports: c.data.transports })),
     });
     return { options: opts, challengeId: this.putChallenge("auth", opts.challenge) };
@@ -258,11 +272,18 @@ export class OwnerAuth {
     const cred = this.creds("passkey").find((c) => c.data.id === response.id);
     if (!cred) return this.fail("passkey");
     const d = cred.data as PasskeyData;
+    let reason = "not verified";
     const v = await verifyAuthenticationResponse({
-      response, expectedChallenge: challenge, expectedOrigin: this.origin, expectedRPID: this.rpID,
+      response, expectedChallenge: challenge, expectedOrigin: this.origin, expectedRPID: this.rpID, requireUserVerification: true,
       credential: { id: d.id, publicKey: Buffer.from(d.publicKey, "base64url"), counter: d.counter, transports: d.transports as never },
-    }).catch(() => null);
-    if (!v?.verified) return this.fail("passkey");
+    }).catch((e: unknown) => {
+      reason = e instanceof Error ? e.message.slice(0, 200) : "error";
+      return null;
+    });
+    if (!v?.verified) {
+      this.audit.record("system", "owner.passkey.auth_failed", undefined, { reason });
+      return this.fail("passkey");
+    }
     this.saveCred(cred.id, "passkey", { ...d, counter: v.authenticationInfo.newCounter });
     return this.ok();
   }

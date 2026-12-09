@@ -48,7 +48,12 @@ export function App() {
           Sending is DISABLED (emergency kill switch). Nothing can be sent until you re-enable it in Settings.
         </div>
       )}
-      {overview.error && <div role="alert" className="mb-3 rounded-lg bg-amber-600 p-3 text-sm text-white">Cannot reach the server: {overview.error}</div>}
+      {o && !o.requireApproval && !o.sendingDisabled && (
+        <div role="note" className="mb-3 rounded-lg bg-amber-600 p-3 text-sm font-semibold text-white">
+          Per-message approval is OFF: messages you ask your AI assistant to send go out immediately. <a className="underline" href="#/settings">Change in Settings</a>
+        </div>
+      )}
+      {overview.error &&<div role="alert" className="mb-3 rounded-lg bg-amber-600 p-3 text-sm text-white">Cannot reach the server: {overview.error}</div>}
 
       <nav aria-label="Sections" className="sticky top-0 z-10 -mx-4 mb-4 flex gap-1 overflow-x-auto border-b border-neutral-200 bg-white/95 px-4 py-2 backdrop-blur dark:border-neutral-800 dark:bg-neutral-950/95">
         {TABS.map((t) => (

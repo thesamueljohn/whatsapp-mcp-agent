@@ -147,6 +147,9 @@ export class MessagingService {
       .run(id, jid, name ?? jid, type, finalText, finalCaption, JSON.stringify(ids), JSON.stringify(attachmentHashes), input.sendAsDocument ? 1 : 0, input.quotedMessageId ?? null, hash, now, now + DRAFT_TTL_MS);
     this.d.audit.record(actor, "draft.prepare", id, { recipient: jid, type, attachments: ids.length });
     void isGroup;
+    // Owner opted out of per-message approval: record an approval bound to this exact content right away.
+    // Everything else (hash check, single use, kill switch, rate limit, audit) still applies at send time.
+    if (!this.d.settings.get("requireApproval")) this.approve(id, "auto-approval (owner disabled per-message approval)");
     return { status: "prepared", draft: this.view(id)! };
   }
 

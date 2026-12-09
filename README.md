@@ -8,6 +8,8 @@ It is not a bot, a marketing tool or a multi-user service. No LLM API is used: y
 
 ## How sending stays safe
 
+By default every message needs your approval. In **Dashboard > Settings > Message approval** you can turn approval **off** for hands-off sending: when you ask your assistant to send something, it is prepared and sent without a confirmation step. Turning it off needs a recent sign-in; turning it back on is always immediate. The kill switch, hourly limit, audit log and content-hash check still apply. The trade-off: if your assistant reads a malicious message or file, it could be tricked into sending something you did not ask for. The list below describes the default (approval on).
+
 1. `prepare_message` creates an immutable draft. It **sends nothing**.
 2. Only **you**, signed in with a passkey or authenticator code, can approve it, on a page that shows the recipient, text and attachment.
 3. The approval is bound to the exact recipient, text and file hashes, is single-use, and expires in 10 minutes. Nothing the AI sends (such as `approved: true`) can authorise a message; the AI's token cannot reach the approval route.

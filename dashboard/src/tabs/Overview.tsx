@@ -5,6 +5,7 @@ export interface OverviewData {
   connection: { state: string; pairingRequired: boolean; lastConnectedAt: number | null; reconnectAttempt: number; lastError: string | null };
   mcpUrl: string;
   sendingDisabled: boolean;
+  requireApproval: boolean;
   pendingApprovals: number;
   recent: { draftId: string; recipientName: string; type: string; preview: string; status: string; createdAt: number }[];
   directory: { contacts: number; groups: number; chats: number };

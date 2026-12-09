@@ -13,6 +13,7 @@ const settingsPatch = z
     messageRetentionDays: z.number().int().min(1).max(365),
     mediaRetentionHours: z.number().int().min(1).max(168),
     sendingDisabled: z.boolean(),
+    requireApproval: z.boolean(),
     maxSendsPerHour: z.number().int().min(1).max(200),
     defaultRegion: z.string().regex(/^[A-Z]{2}$/),
     purgeHistory: z.boolean(),
@@ -38,6 +39,7 @@ export function mountApi(app: Express, s: Services, g: OwnerGuards, mcpUrl: stri
       connection: { state: c.state, pairingRequired: c.pairingRequired, lastConnectedAt: c.lastConnectedAt, reconnectAttempt: c.reconnectAttempt, lastError: c.lastError },
       mcpUrl,
       sendingDisabled: s.settings.get("sendingDisabled"),
+      requireApproval: s.settings.get("requireApproval"),
       pendingApprovals: s.messaging.listPendingApprovals().length,
       recent: s.messaging.history(5),
       directory: s.directory.counts(),
@@ -121,8 +123,10 @@ export function mountApi(app: Express, s: Services, g: OwnerGuards, mcpUrl: stri
   app.patch("/api/settings", read, (req, res, next) => {
     const p = settingsPatch.safeParse(req.body);
     if (!p.success) return void res.status(400).json({ error: "Invalid settings", issues: p.error.issues.map((i) => i.path.join(".")) });
-    // Engaging the kill switch is always allowed immediately; everything else needs fresh authentication.
-    const onlyKill = Object.keys(p.data).length === 1 && p.data.sendingDisabled === true;
+    // Tightening is always allowed immediately (engage the kill switch, turn approval back ON); loosening or any
+    // other change needs fresh authentication.
+    const keys = Object.keys(p.data);
+    const onlyKill = keys.length > 0 && keys.every((k) => (k === "sendingDisabled" && p.data.sendingDisabled === true) || (k === "requireApproval" && p.data.requireApproval === true));
     if (!onlyKill && !req.ownerSession!.fresh) return void res.status(401).json({ error: "reauth" });
     void next;
     const { purgeHistory, ...values } = p.data;

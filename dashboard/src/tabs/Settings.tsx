@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, fmtTime } from "../api";
 import { Card, useAction, usePoll } from "../ui";
 
-interface S { historySyncEnabled: boolean; messageRetentionDays: number; mediaRetentionHours: number; sendingDisabled: boolean; maxSendsPerHour: number; defaultRegion: string }
+interface S { historySyncEnabled: boolean; messageRetentionDays: number; mediaRetentionHours: number; sendingDisabled: boolean; requireApproval: boolean; maxSendsPerHour: number; defaultRegion: string }
 interface Client { clientId: string; name: string; grantedAt: number; scopes: string[] }
 interface Audit { id: number; ts: number; actor: string; action: string; target: string | null }
 
@@ -30,6 +30,17 @@ export function Settings({ notify, onChange }: { notify: (m: string, bad?: boole
         <p className="mut mb-3">{form.sendingDisabled ? "Sending is OFF. No message can be sent, even if approved." : "Immediately blocks every outgoing message. Turning it on needs no re-sign-in; turning it back off does."}</p>
         <button className={form.sendingDisabled ? "btn" : "btn-bad"} disabled={busy} onClick={() => save({ sendingDisabled: !form.sendingDisabled }, form.sendingDisabled ? "Sending re-enabled" : "Sending disabled")}>
           {form.sendingDisabled ? "Re-enable sending" : "Disable all sending now"}
+        </button>
+      </Card>
+
+      <Card title="Message approval" className={form.requireApproval ? "" : "!border-amber-600"}>
+        <p className="mut mb-3">
+          {form.requireApproval
+            ? "Every message your AI assistant prepares waits for you to approve it here before it can be sent."
+            : "Approval is OFF: when you ask your AI assistant to send a message, it sends it without a confirmation step. The kill switch, hourly limit and audit log still apply. Risk: if the assistant reads a malicious message or file, it could be tricked into sending something you did not ask for."}
+        </p>
+        <button className={form.requireApproval ? "btn-sec" : "btn"} disabled={busy} onClick={() => save({ requireApproval: !form.requireApproval }, form.requireApproval ? "Approval turned off" : "Approval turned back on")}>
+          {form.requireApproval ? "Turn off approval (needs recent sign-in)" : "Turn approval back on"}
         </button>
       </Card>
 

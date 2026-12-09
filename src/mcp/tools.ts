@@ -42,7 +42,7 @@ export function registerTools(server: McpServer, deps: McpDeps, auth: AuthInfo |
     },
     guarded<object>("whatsapp:read", () => {
       const s = services.connection.status();
-      return result({ state: s.state, pairingRequired: s.pairingRequired, lastConnectedAt: s.lastConnectedAt, reconnectAttempt: s.reconnectAttempt, sendingDisabled: services.settings.get("sendingDisabled"), localDirectory: services.directory.counts() });
+      return result({ state: s.state, pairingRequired: s.pairingRequired, lastConnectedAt: s.lastConnectedAt, reconnectAttempt: s.reconnectAttempt, sendingDisabled: services.settings.get("sendingDisabled"), approvalRequired: services.settings.get("requireApproval"), localDirectory: services.directory.counts() });
     }),
   );
 
@@ -126,7 +126,7 @@ export function registerTools(server: McpServer, deps: McpDeps, auth: AuthInfo |
       title: "Prepare an outgoing WhatsApp message (does not send)",
       description:
         "Creates an immutable draft for the owner to approve. Does NOT send anything. Give recipient_jid (from a search) or a recipient name/number; if the name is ambiguous the candidates are returned and you must ask the user. " +
-        "Optionally attach one uploaded file via attachment_ids with an optional caption. After this, show the preview to the user and ask them to approve it at the returned approval_url.",
+        "Optionally attach one uploaded file via attachment_ids with an optional caption. If the owner requires approval, show the preview to the user and ask them to approve it at the returned approval_url; if the result says the draft is pre-approved, no approval step is needed.",
       inputSchema: z.object({
         recipient_jid: z.string().max(100).optional(),
         recipient: z.string().max(100).optional(),
@@ -145,8 +145,14 @@ export function registerTools(server: McpServer, deps: McpDeps, auth: AuthInfo |
         const r = messaging.prepare({ recipientJid: a.recipient_jid, recipient: a.recipient, text: a.text, caption: a.caption, attachmentIds: a.attachment_ids, sendAsDocument: a.send_as_document, quotedMessageId: a.quoted_message_id }, actor);
         if (r.status === "prepared") {
           const d = r.draft;
+          if (d.status === "APPROVED") {
+            return result(
+              { status: "prepared", auto_approved: true, draft_id: d.draftId, recipient: d.recipient, message_type: d.messageType, preview: d.preview, expires_at: d.expiresAt },
+              `Draft prepared and pre-approved (the owner turned off per-message approval). It has NOT been sent yet.\n\n${d.preview}\n\nIf the user asked you to send this message, call send_approved_message with draft_id ${d.draftId} now, then tell the user exactly what was sent and to whom. If the user did not clearly ask for this, do not send it.`,
+            );
+          }
           return result(
-            { status: "prepared", draft_id: d.draftId, recipient: d.recipient, message_type: d.messageType, preview: d.preview, expires_at: d.expiresAt, approval_url: d.approvalUrl },
+            { status: "prepared", auto_approved: false, draft_id: d.draftId, recipient: d.recipient, message_type: d.messageType, preview: d.preview, expires_at: d.expiresAt, approval_url: d.approvalUrl },
             `Draft prepared - NOT sent.\n\n${d.preview}\n\nAsk the user to review and approve it at: ${d.approvalUrl}\nOnly after they confirm, call send_approved_message with draft_id ${d.draftId}.`,
           );
         }
@@ -162,7 +168,7 @@ export function registerTools(server: McpServer, deps: McpDeps, auth: AuthInfo |
     {
       title: "Send an owner-approved draft",
       description:
-        "Transmits a draft ONLY if the owner has approved that exact draft on the approval page (verified by the server; no argument can bypass this). Returns the real submission status. " +
+        "Transmits a prepared draft ONLY if it is approved - either by the owner on the approval page, or automatically when the owner has turned off per-message approval (verified by the server; no argument can bypass this). Returns the real submission status. " +
         "Safe to call again: a draft is never sent twice. If the result is UNKNOWN, do not retry; tell the user.",
       inputSchema: z.object({ draft_id: z.string().uuid(), idempotency_key: z.string().min(8).max(100).optional() }),
       outputSchema: out({ status: z.string() }),

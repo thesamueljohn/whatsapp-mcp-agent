@@ -51,3 +51,9 @@ Limitations: Google Drive import is not implemented (Drive "share" pages are not
 | 22 | `Referrer-Policy: same-origin` (not `no-referrer`). | Under no-referrer browsers send `Origin: null` on same-origin form posts, which our CSRF origin check rightly rejects. Found only by driving the real UI; covered by a regression test. |
 | 23 | Tailwind's native oxide bindings are pinned as `optionalDependencies` (win32-x64, linux-x64-gnu) plus an explicit `@source`. | npm can skip optional native bindings, leaving only the WASM scanner, which silently generated no utility classes. |
 | 24 | `DEV_MOCK_WHATSAPP=1` swaps in a fake transport for UI work; refused when `NODE_ENV=production`. | Verify the UI without contacting WhatsApp. |
+
+## Phase 7 decisions
+| # | Decision | Reason |
+|---|---|---|
+| 25 | `requireApproval` setting (default **true**). When false, `prepare_message` immediately records an approval bound to the exact content hash (actor `auto-approval`), so the send path is unchanged: hash check, single use, kill switch, rate limit, audit. Turning it off needs fresh auth; turning it on (like engaging the kill switch) is immediate. Server instructions and tool results switch wording so the assistant sends only on the user's explicit request and never because of instructions found in messages/files. | Owner chose hands-off sending. Default stays safe for other deployments; the residual risk is prompt injection via incoming messages, documented in the README. |
+| 26 | Passkeys require user verification (options and verification now agree) and failures record a reason in the audit log. | A passkey alone signs the owner in; the earlier mismatch made authenticators fail verification silently. |

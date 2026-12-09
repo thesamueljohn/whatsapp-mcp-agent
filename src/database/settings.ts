@@ -4,6 +4,8 @@ export interface AppSettings {
   historySyncEnabled: boolean;
   messageRetentionDays: number;
   mediaRetentionHours: number;
+  /** When false, drafts are approved automatically at prepare time (owner chose hands-off sending). */
+  requireApproval: boolean;
   sendingDisabled: boolean; // emergency kill switch
   maxSendsPerHour: number;
   defaultRegion: string;
@@ -13,6 +15,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   historySyncEnabled: false,
   messageRetentionDays: 30,
   mediaRetentionHours: 24,
+  requireApproval: true,
   sendingDisabled: false,
   maxSendsPerHour: 20,
   defaultRegion: "NG",
