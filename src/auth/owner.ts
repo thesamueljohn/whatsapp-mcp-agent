@@ -15,6 +15,7 @@ import { Cipher, randomToken, safeEqual, sha256Hex } from "../security/crypto.js
 const SESSION_TTL_MS = 12 * 3600_000;
 const STEPUP_MS = 5 * 60_000;
 const CHALLENGE_TTL_MS = 5 * 60_000;
+const PENDING_TOTP_MS = 30 * 60_000; // enrolment can take a while: installing an app, switching windows
 const MAX_FAILURES = 5;
 const LOCKOUT_MS = 15 * 60_000;
 
@@ -163,27 +164,38 @@ export class OwnerAuth {
   }
 
   // ---------- TOTP ----------
-  beginTotpEnrolment(rawSession: string): { secret: string; uri: string } {
-    const secret = generateSecret();
-    this.pendingTotp.set(sha256Hex(rawSession), { secret, exp: this.now() + CHALLENGE_TTL_MS });
-    return { secret, uri: generateURI({ issuer: "WhatsApp Agent", label: "owner", secret }) };
+  /** Returns the pending secret for this session, creating it only once so reloads never invalidate a scanned QR. */
+  beginTotpEnrolment(rawSession: string): { secret: string; uri: string; created: boolean } {
+    const key = sha256Hex(rawSession);
+    const existing = this.pendingTotp.get(key);
+    const reuse = !!existing && existing.exp >= this.now();
+    const secret = reuse ? existing.secret : generateSecret();
+    this.pendingTotp.set(key, { secret, exp: this.now() + PENDING_TOTP_MS });
+    return { secret, uri: generateURI({ issuer: "WhatsApp Agent", label: "owner", secret }), created: !reuse };
   }
-  /** Confirms enrolment. On success the credential is stored and (for setup sessions) a full fresh session is returned. */
-  confirmTotpEnrolment(rawSession: string, code: string): string | null {
+
+  /**
+   * Confirms enrolment. `ok` carries the cookie value to use from now on. A wrong code keeps the same pending secret so the
+   * owner can simply retry; `expired` means the pending secret lapsed and a new one will be issued.
+   */
+  confirmTotpEnrolment(rawSession: string, code: string): { status: "ok"; session: string } | { status: "bad_code" | "expired" | "forbidden" } {
     const key = sha256Hex(rawSession);
     const pending = this.pendingTotp.get(key);
-    if (!pending || pending.exp < this.now()) return null;
-    if (this.hasCredentials() && !this.setupSessions.has(key) && !this.getSession(rawSession)?.fresh) return null;
-    const r = verifySync({ secret: pending.secret, token: code, epochTolerance: 30 });
-    if (!r.valid) return null;
+    if (!pending || pending.exp < this.now()) return { status: "expired" };
+    if (this.hasCredentials() && !this.setupSessions.has(key) && !this.getSession(rawSession)?.fresh) return { status: "forbidden" };
+    const r = verifySync({ secret: pending.secret, token: code.replace(/\s/g, ""), epochTolerance: 30 });
+    if (!r.valid) {
+      this.audit.record("system", "owner.totp.enrol_bad_code");
+      return { status: "bad_code" };
+    }
     this.saveCred("totp-main", "totp", { secret: pending.secret, lastStep: (r as { timeStep?: number }).timeStep ?? 0 });
     this.pendingTotp.delete(key);
     this.audit.record("owner", "owner.totp.enrolled");
     if (this.setupSessions.has(key)) {
       this.destroySession(rawSession);
-      return this.createSession({ fresh: true });
+      return { status: "ok", session: this.createSession({ fresh: true }) };
     }
-    return rawSession;
+    return { status: "ok", session: rawSession };
   }
   verifyTotp(code: string): boolean {
     this.checkLock();

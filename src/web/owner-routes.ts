@@ -91,20 +91,35 @@ export function mountOwnerRoutes(d: OwnerRouteDeps): OwnerGuards {
     setCookie(res, raw);
     res.redirect("/setup/totp");
   });
-  app.get("/setup/totp", noStore, load, async (req, res) => {
-    if (!owner.isSetupSession(req.ownerRaw)) return void res.redirect("/setup");
+  const renderTotp = async (req: Request, res: Response, notice?: string, status = 200) => {
     const { secret, uri } = owner.beginTotpEnrolment(req.ownerRaw!);
     const qr = await QRCode.toDataURL(uri, { margin: 1, width: 240 });
-    res.send(page("Authenticator", `<h1>Add an authenticator</h1><p class="mut">Scan with an authenticator app (Google Authenticator, 1Password, ...) then enter the 6-digit code.</p>
-<div class="card"><img class="qr" src="${qr}" alt="TOTP QR code"><p class="mut">Or enter this key manually:</p><pre>${esc(secret)}</pre></div>
-<form method="post" action="/setup/totp">${csrfField(owner.csrfFor(req.ownerRaw!))}<input name="code" inputmode="numeric" pattern="\\d{6}" maxlength="6" autocomplete="one-time-code" required><button>Confirm</button></form>`, { script: false }));
+    res.status(status).send(
+      page(
+        "Authenticator",
+        `<h1>Add an authenticator</h1><p class="mut">Scan with an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password, ...), then enter the 6-digit code it shows for <b>WhatsApp Agent</b>.</p>
+${notice ? `<p class="err" role="alert"><b>${esc(notice)}</b></p>` : ""}
+<div class="card"><img class="qr" src="${qr}" alt="TOTP QR code"><p class="mut">Or enter this key manually:</p><pre>${esc(secret)}</pre>
+<p class="mut">This key stays the same until you finish, so reloading this page is safe. Use only the newest <b>WhatsApp Agent</b> entry in your app.</p></div>
+<form method="post" action="/setup/totp">${csrfField(owner.csrfFor(req.ownerRaw!))}<input name="code" inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7" autocomplete="one-time-code" required><button>Confirm</button></form>
+<p class="mut">Codes are time-based: make sure your phone's date and time are set to automatic.</p>`,
+        { script: false },
+      ),
+    );
+  };
+  app.get("/setup/totp", noStore, load, async (req, res) => {
+    if (!owner.isSetupSession(req.ownerRaw)) return void res.redirect("/setup");
+    await renderTotp(req, res);
   });
-  app.post("/setup/totp", noStore, authLimiter, load, form, (req, res) => {
+  app.post("/setup/totp", noStore, authLimiter, load, form, async (req, res) => {
     if (!owner.isSetupSession(req.ownerRaw) || !csrfOk(req)) return void res.status(403).send("Forbidden");
-    const fresh = owner.confirmTotpEnrolment(req.ownerRaw!, String(req.body?.code ?? ""));
-    if (!fresh) return void res.redirect("/setup/totp");
-    setCookie(res, fresh);
-    res.redirect("/security");
+    const r = owner.confirmTotpEnrolment(req.ownerRaw!, String(req.body?.code ?? ""));
+    if (r.status === "ok") {
+      setCookie(res, r.session);
+      return void res.redirect("/security");
+    }
+    if (r.status === "expired") return void (await renderTotp(req, res, "That setup key expired, so a new one was generated. Remove the old entry from your app and scan this QR instead.", 400));
+    await renderTotp(req, res, "That code was not correct. Wait for the next code in your app and try again.", 400);
   });
 
   // ---------- login ----------

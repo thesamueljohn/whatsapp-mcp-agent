@@ -15,7 +15,8 @@
     "lint": "eslint .",
     "test": "vitest run",
     "build:dashboard": "npm --prefix dashboard ci --ignore-scripts && npm --prefix dashboard run build",
-    "build:all": "npm run build && npm run build:dashboard"
+    "build:all": "npm run build && npm run build:dashboard",
+    "start:local": "node --env-file=.env dist/index.js"
   },
   "dependencies": {
     "@modelcontextprotocol/express": "2.0.2",
