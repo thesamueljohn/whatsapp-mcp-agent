@@ -4,6 +4,7 @@ import { safeFetch } from "../media/fetch-url.js";
 import { MediaError } from "../media/validate.js";
 import { SsrfError } from "../security/ssrf.js";
 import type { McpDeps } from "./server.js";
+import type { SendAs } from "../approvals/messaging.js";
 
 export type Scope = "whatsapp:read" | "whatsapp:send" | "media:upload";
 
@@ -126,7 +127,7 @@ export function registerTools(server: McpServer, deps: McpDeps, auth: AuthInfo |
       title: "Prepare an outgoing WhatsApp message (does not send)",
       description:
         "Creates an immutable draft for the owner to approve. Does NOT send anything. Give recipient_jid (from a search) or a recipient name/number; if the name is ambiguous the candidates are returned and you must ask the user. " +
-        "Optionally attach one uploaded file via attachment_ids with an optional caption. If the owner requires approval, show the preview to the user and ask them to approve it at the returned approval_url; if the result says the draft is pre-approved, no approval step is needed.",
+        "Optionally attach one uploaded file via attachment_ids (image, video, audio or document) with an optional caption; set send_as to voice_note to deliver audio as a voice note. If the owner requires approval, show the preview to the user and ask them to approve it at the returned approval_url; if the result says the draft is pre-approved, no approval step is needed.",
       inputSchema: z.object({
         recipient_jid: z.string().max(100).optional(),
         recipient: z.string().max(100).optional(),
@@ -134,15 +135,16 @@ export function registerTools(server: McpServer, deps: McpDeps, auth: AuthInfo |
         caption: z.string().max(4096).optional(),
         attachment_ids: z.array(z.string().max(64)).max(1).optional(),
         send_as_document: z.boolean().optional().describe("Send an image as a document to preserve original quality"),
+        send_as: z.enum(["auto", "image", "document", "video", "audio", "voice_note"]).optional().describe("How to deliver the attachment; default auto"),
         quoted_message_id: z.string().max(100).optional(),
       }),
       outputSchema: out({ status: z.string() }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    guarded<{ recipient_jid?: string; recipient?: string; text?: string; caption?: string; attachment_ids?: string[]; send_as_document?: boolean; quoted_message_id?: string }>(
+    guarded<{ recipient_jid?: string; recipient?: string; text?: string; caption?: string; attachment_ids?: string[]; send_as_document?: boolean; send_as?: SendAs; quoted_message_id?: string }>(
       "whatsapp:send",
       (a) => {
-        const r = messaging.prepare({ recipientJid: a.recipient_jid, recipient: a.recipient, text: a.text, caption: a.caption, attachmentIds: a.attachment_ids, sendAsDocument: a.send_as_document, quotedMessageId: a.quoted_message_id }, actor);
+        const r = messaging.prepare({ recipientJid: a.recipient_jid, recipient: a.recipient, text: a.text, caption: a.caption, attachmentIds: a.attachment_ids, sendAsDocument: a.send_as_document, sendAs: a.send_as, quotedMessageId: a.quoted_message_id }, actor);
         if (r.status === "prepared") {
           const d = r.draft;
           if (d.status === "APPROVED") {

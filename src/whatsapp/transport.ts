@@ -45,7 +45,7 @@ export interface SendResult {
 }
 
 export interface MediaPayload {
-  kind: "image" | "document";
+  kind: "image" | "document" | "audio" | "video" | "voice_note";
   data: Buffer;
   mime: string;
   fileName: string;

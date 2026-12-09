@@ -18,6 +18,7 @@ const schema = z.object({
     .string()
     .default("claude.ai,claude.com")
     .transform((v) => v.split(",").map((h) => h.trim().toLowerCase()).filter(Boolean)),
+  FFMPEG_PATH: z.string().min(1).default("ffmpeg"),
   MAX_UPLOAD_MB: z.coerce.number().min(1).max(64).default(16),
   /** Local UI development only: replaces WhatsApp with a fake transport. Refused in production. */
   DEV_MOCK_WHATSAPP: z.enum(["0", "1"]).default("0"),

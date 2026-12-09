@@ -43,7 +43,7 @@ describe("Cipher", () => {
 describe("database", () => {
   it("migrates idempotently with foreign keys on", () => {
     const db = openDb(":memory:");
-    expect(migrate(db)).toEqual(["001_init.sql"]);
+    expect(migrate(db)).toEqual(["001_init.sql", "002_send_kind.sql"]);
     expect(migrate(db)).toEqual([]);
     expect(db.pragma("foreign_keys", { simple: true })).toBe(1);
     expect(db.prepare("SELECT count(*) c FROM sqlite_master WHERE name='wa_auth'").get()).toEqual({ c: 1 });

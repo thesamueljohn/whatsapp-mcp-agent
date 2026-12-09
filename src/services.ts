@@ -15,6 +15,7 @@ import { MediaStore, UploadSessions } from "./media/store.js";
 import type { MediaResolver } from "./media/types.js";
 import { Cipher } from "./security/crypto.js";
 import { createSqliteAuthState } from "./whatsapp/auth-store.js";
+import { ffmpegVoiceConverter } from "./media/voice.js";
 import { BaileysTransport } from "./whatsapp/baileys-transport.js";
 import { ConnectionManager } from "./whatsapp/connection.js";
 import { ContactsDirectory } from "./whatsapp/contacts.js";
@@ -64,7 +65,8 @@ export function createServices(env: Env, logger: Logger, overrides: { db?: Db; t
   const mediaStore = new MediaStore(db, cipher, env.DATA_DIR, { maxBytes: env.MAX_UPLOAD_MB * 1_048_576, ttlMs: () => settings.get("mediaRetentionHours") * 3_600_000 });
   const uploads = new UploadSessions(db, env.PUBLIC_BASE_URL);
   const media: MediaResolver = overrides.media ?? mediaStore;
-  const messaging = new MessagingService({ db, audit, settings, directory, connection, media, publicBaseUrl: env.PUBLIC_BASE_URL });
+  const toVoiceNote = ffmpegVoiceConverter(env.FFMPEG_PATH, env.DATA_DIR);
+  const messaging = new MessagingService({ db, audit, settings, directory, connection, media, toVoiceNote, publicBaseUrl: env.PUBLIC_BASE_URL });
   bindEvents(connection, {
     directory, history, settings, logger,
     onAck: (e) => messaging.handleAck(e),

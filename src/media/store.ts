@@ -11,7 +11,7 @@ export type MediaSource = "upload" | "url" | "drive";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export interface StoredMedia extends MediaInfo {
-  kind: "image" | "document";
+  kind: "image" | "document" | "audio" | "video";
   source: MediaSource;
   createdAt: number;
 }
@@ -21,6 +21,9 @@ interface Row {
 }
 
 /** Private, encrypted-at-rest media storage. File paths derive only from random ids, never from user input. */
+const kindOf = (mime: string): "image" | "document" | "audio" | "video" =>
+  mime.startsWith("image/") ? "image" : mime.startsWith("audio/") ? "audio" : mime.startsWith("video/") ? "video" : "document";
+
 export class MediaStore implements MediaResolver {
   private readonly dir: string;
 
@@ -46,7 +49,7 @@ export class MediaStore implements MediaResolver {
   }
 
   private toInfo(r: Row): StoredMedia {
-    return { id: r.id, originalName: r.original_name, mime: r.mime, size: r.size, sha256: r.sha256, expiresAt: r.expires_at, kind: r.mime.startsWith("image/") ? "image" : "document", source: r.source, createdAt: r.created_at };
+    return { id: r.id, originalName: r.original_name, mime: r.mime, size: r.size, sha256: r.sha256, expiresAt: r.expires_at, kind: kindOf(r.mime), source: r.source, createdAt: r.created_at };
   }
 
   async save(data: Buffer, originalName: string, source: MediaSource): Promise<StoredMedia> {

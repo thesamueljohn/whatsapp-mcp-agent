@@ -4,7 +4,7 @@ import { Card, useAction, usePoll } from "../ui";
 interface Draft {
   draftId: string;
   recipient: { jid: string; name: string; isGroup: boolean };
-  messageType: "text" | "image" | "document";
+  messageType: "text" | "image" | "document" | "audio" | "video" | "voice_note";
   text: string | null;
   caption: string | null;
   attachments: { id: string; name: string; mime: string; size: number }[];

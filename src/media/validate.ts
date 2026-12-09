@@ -11,7 +11,7 @@ export class MediaError extends Error {
 export interface Sniffed {
   mime: string;
   ext: string;
-  kind: "image" | "document";
+  kind: "image" | "document" | "audio" | "video";
 }
 
 const startsWith = (b: Buffer, sig: number[], at = 0) => sig.every((v, i) => b[at + i] === v);
@@ -27,6 +27,17 @@ export function sniff(data: Buffer, filename: string): Sniffed {
   if (startsWith(data, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return { mime: "image/png", ext: "png", kind: "image" };
   if (ascii(data, "GIF87a") || ascii(data, "GIF89a")) return { mime: "image/gif", ext: "gif", kind: "image" };
   if (ascii(data, "RIFF") && ascii(data, "WEBP", 8)) return { mime: "image/webp", ext: "webp", kind: "image" };
+  if (ascii(data, "OggS")) return { mime: "audio/ogg", ext: "ogg", kind: "audio" };
+  if (ascii(data, "ID3") || (data[0] === 0xff && [0xfb, 0xf3, 0xf2].includes(data[1] ?? 0))) return { mime: "audio/mpeg", ext: "mp3", kind: "audio" };
+  if (data[0] === 0xff && [0xf1, 0xf9].includes(data[1] ?? 0)) return { mime: "audio/aac", ext: "aac", kind: "audio" };
+  if (ascii(data, "RIFF") && ascii(data, "WAVE", 8)) return { mime: "audio/wav", ext: "wav", kind: "audio" };
+  if (ascii(data, "ftyp", 4)) {
+    const brand = data.subarray(8, 12).toString("latin1");
+    if (brand === "M4A " || brand === "M4B ") return { mime: "audio/mp4", ext: "m4a", kind: "audio" };
+    if (brand === "qt  ") return { mime: "video/quicktime", ext: "mov", kind: "video" };
+    if (/^(isom|iso[2-9]|mp4[12]|avc1|M4V |3gp.|dash)$/.test(brand)) return { mime: "video/mp4", ext: "mp4", kind: "video" };
+  }
+  if (startsWith(data, [0x1a, 0x45, 0xdf, 0xa3]) && data.subarray(0, 64).includes("webm")) return { mime: "video/webm", ext: "webm", kind: "video" };
   if (ascii(data, "%PDF-")) return { mime: "application/pdf", ext: "pdf", kind: "document" };
   if (startsWith(data, [0x50, 0x4b, 0x03, 0x04])) {
     const head = data.subarray(0, Math.min(data.length, 65_536)).toString("latin1");
@@ -48,7 +59,7 @@ export function sniff(data: Buffer, filename: string): Sniffed {
       /* fall through */
     }
   }
-  throw new MediaError("Unsupported file type. Allowed: JPEG, PNG, GIF, WebP, PDF, Word, Excel, PowerPoint, TXT, CSV.", "unsupported_type");
+  throw new MediaError("Unsupported file type. Allowed: JPEG, PNG, GIF, WebP, PDF, Word, Excel, PowerPoint, TXT, CSV, MP3, M4A, AAC, OGG, WAV, MP4, MOV, WebM.", "unsupported_type");
 }
 
 /** Display-name only: never used to build a filesystem path. Extension is forced to match the sniffed type. */

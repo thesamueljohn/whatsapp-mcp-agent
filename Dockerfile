@@ -23,6 +23,8 @@ COPY dashboard ./dashboard
 RUN npm --prefix dashboard run build
 
 FROM base AS runtime
+# ffmpeg turns audio files into WhatsApp voice notes.
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production DATA_DIR=/data PORT=3000
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist

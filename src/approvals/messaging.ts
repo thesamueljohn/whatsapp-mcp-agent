@@ -1,3 +1,4 @@
+import { isOpusOgg, type VoiceConverter } from "../media/voice.js";
 import { randomUUID } from "node:crypto";
 import type { Db } from "../database/db.js";
 import type { AuditLog } from "../database/audit.js";
@@ -22,11 +23,25 @@ export interface DraftRow {
   attachment_ids: string;
   attachment_hashes: string;
   send_as_document: number;
+  send_kind: SendKind | null;
   quoted_message_id: string | null;
   content_hash: string;
   status: DraftStatus;
   created_at: number;
   expires_at: number;
+}
+
+export type SendKind = "audio" | "video" | "voice_note";
+export type MessageType = "text" | "image" | "document" | SendKind;
+export type SendAs = "auto" | "image" | "document" | "video" | "audio" | "voice_note";
+
+/** What an attachment is delivered as, or why the request cannot be honoured. */
+function deliveryType(mime: string, sendAs: SendAs): MessageType | { error: string } {
+  if (sendAs === "document") return "document";
+  const natural: MessageType = mime.startsWith("image/") ? "image" : /^audio\/(ogg|mpeg|mp4|aac)$/.test(mime) ? "audio" : /^video\/(mp4|quicktime)$/.test(mime) ? "video" : "document";
+  if (sendAs === "auto") return natural;
+  if (sendAs === "voice_note") return mime.startsWith("audio/") ? "voice_note" : { error: "only audio files can be sent as a voice note" };
+  return sendAs === natural ? natural : { error: `this ${mime} file cannot be sent as ${sendAs}` };
 }
 
 export interface PrepareInput {
@@ -36,6 +51,7 @@ export interface PrepareInput {
   caption?: string;
   attachmentIds?: string[];
   sendAsDocument?: boolean;
+  sendAs?: SendAs;
   quotedMessageId?: string;
 }
 
@@ -48,7 +64,7 @@ export type PrepareResult =
 export interface DraftView {
   draftId: string;
   recipient: { jid: string; name: string; isGroup: boolean };
-  messageType: "text" | "image" | "document";
+  messageType: MessageType;
   text: string | null;
   caption: string | null;
   attachments: { id: string; name: string; mime: string; size: number; sha256: string }[];
@@ -65,6 +81,7 @@ export type SendResult =
   | { status: "FAILED"; draftId: string; error: string }
   | { status: "NOT_APPROVED" | "EXPIRED" | "BLOCKED" | "NOT_CONNECTED" | "SENDING"; draftId: string; reason: string; approvalUrl?: string };
 
+const isSendKind = (t: MessageType): t is SendKind => t === "audio" || t === "video" || t === "voice_note";
 const DRAFT_TTL_MS = 15 * 60_000;
 const APPROVAL_TTL_MS = 10 * 60_000;
 const SEND_TIMEOUT_MS = 30_000;
@@ -80,6 +97,8 @@ export interface MessagingDeps {
   media: MediaResolver;
   publicBaseUrl: string;
   sendTimeoutMs?: number;
+  /** Absent when ffmpeg is not installed; only OGG/Opus files can then be voice notes. */
+  toVoiceNote?: VoiceConverter;
 }
 
 /** The only code path that can transmit a message. Used by both MCP tools and dashboard routes. */
@@ -92,7 +111,7 @@ export class MessagingService {
 
   private hashOf(r: DraftRow): string {
     return MessagingService.contentHash({
-      recipientJid: r.recipient_jid, type: r.message_type, text: r.text, caption: r.caption,
+      recipientJid: r.recipient_jid, type: r.send_kind ?? r.message_type, text: r.text, caption: r.caption,
       attachmentHashes: JSON.parse(r.attachment_hashes), sendAsDocument: r.send_as_document === 1, quoted: r.quoted_message_id,
     });
   }
@@ -121,7 +140,7 @@ export class MessagingService {
     const text = input.text?.trim() || null;
     const caption = input.caption?.trim() || null;
     if ((text?.length ?? 0) > MAX_TEXT || (caption?.length ?? 0) > MAX_TEXT) return { status: "invalid", error: `text exceeds ${MAX_TEXT} characters` };
-    let type: "text" | "image" | "document" = "text";
+    let type: MessageType = "text";
     const attachmentHashes: string[] = [];
     if (ids.length === 0) {
       if (!text) return { status: "invalid", error: "text is required when there is no attachment" };
@@ -129,7 +148,15 @@ export class MessagingService {
       const m = this.d.media.get(ids[0]!);
       if (!m || m.expiresAt < Date.now()) return { status: "invalid", error: "attachment not found or expired" };
       attachmentHashes.push(m.sha256);
-      type = m.mime.startsWith("image/") && !input.sendAsDocument ? "image" : "document";
+      const picked = deliveryType(m.mime, input.sendAsDocument ? "document" : (input.sendAs ?? "auto"));
+      if (typeof picked !== "string") return { status: "invalid", error: picked.error };
+      if (picked === "voice_note" && !this.d.toVoiceNote && m.mime !== "audio/ogg") {
+        return { status: "invalid", error: "voice notes from this format need ffmpeg, which is not installed; send it as audio instead" };
+      }
+      if ((picked === "voice_note" || picked === "audio") && (caption || text)) {
+        return { status: "invalid", error: "audio and voice notes cannot carry text; send the text as a separate message" };
+      }
+      type = picked;
     }
     const finalCaption = ids.length ? (caption ?? text) : null;
     const finalText = ids.length ? null : text;
@@ -141,10 +168,10 @@ export class MessagingService {
     });
     this.d.db
       .prepare(
-        `INSERT INTO drafts (id, recipient_jid, recipient_name, message_type, text, caption, attachment_ids, attachment_hashes, send_as_document, quoted_message_id, content_hash, status, created_at, expires_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'AWAITING_APPROVAL', ?, ?)`,
+        `INSERT INTO drafts (id, recipient_jid, recipient_name, message_type, text, caption, attachment_ids, attachment_hashes, send_as_document, quoted_message_id, content_hash, send_kind, status, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'AWAITING_APPROVAL', ?, ?)`,
       )
-      .run(id, jid, name ?? jid, type, finalText, finalCaption, JSON.stringify(ids), JSON.stringify(attachmentHashes), input.sendAsDocument ? 1 : 0, input.quotedMessageId ?? null, hash, now, now + DRAFT_TTL_MS);
+      .run(id, jid, name ?? jid, isSendKind(type) ? "document" : type, finalText, finalCaption, JSON.stringify(ids), JSON.stringify(attachmentHashes), input.sendAsDocument ? 1 : 0, input.quotedMessageId ?? null, hash, isSendKind(type) ? type : null, now, now + DRAFT_TTL_MS);
     this.d.audit.record(actor, "draft.prepare", id, { recipient: jid, type, attachments: ids.length });
     void isGroup;
     // Owner opted out of per-message approval: record an approval bound to this exact content right away.
@@ -174,11 +201,11 @@ export class MessagingService {
     const lines = [
       `To: ${r.recipient_name}${isGroup ? " (group)" : ""} <${r.recipient_jid}>`,
       r.message_type === "text" ? `Message: ${r.text}` : `Caption: ${r.caption ?? "(none)"}`,
-      ...attachments.map((a) => `Attachment: ${a.name} (${a.mime}, ${a.size} bytes) sent as ${r.message_type}`),
+      ...attachments.map((a) => `Attachment: ${a.name} (${a.mime}, ${a.size} bytes) sent as ${(r.send_kind ?? r.message_type).replace("_", " ")}`),
       `Status: ${r.status}; expires ${new Date(r.expires_at).toISOString()}`,
     ];
     return {
-      draftId: r.id, recipient: { jid: r.recipient_jid, name: r.recipient_name, isGroup }, messageType: r.message_type,
+      draftId: r.id, recipient: { jid: r.recipient_jid, name: r.recipient_name, isGroup }, messageType: r.send_kind ?? r.message_type,
       text: r.text, caption: r.caption, attachments, sendAsDocument: r.send_as_document === 1, status: r.status,
       expiresAt: r.expires_at, preview: lines.join("\n"), approvalUrl: `${this.d.publicBaseUrl}/approve/${r.id}`,
     };
@@ -250,6 +277,16 @@ export class MessagingService {
       if (!mediaInfo || sha256Hex(media) !== expected[0]) return { status: "BLOCKED", draftId, reason: "attachment changed since approval" };
     }
 
+    // Convert before claiming the approval, so a failed conversion transmits and consumes nothing.
+    if (r0.send_kind === "voice_note" && media && !isOpusOgg(media)) {
+      try {
+        if (!this.d.toVoiceNote) throw new Error("ffmpeg is not installed");
+        media = await this.d.toVoiceNote(media);
+      } catch (err) {
+        return { status: "FAILED", draftId, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+
     // Atomically: consume exactly one valid approval bound to the current content hash, claim the draft.
     const claimed = db.transaction((): boolean => {
       const r = db.prepare("SELECT * FROM drafts WHERE id = ?").get(draftId) as DraftRow;
@@ -267,14 +304,14 @@ export class MessagingService {
       const again = this.outcome(draftId, this.row(draftId)?.status ?? "FAILED");
       return again ?? { status: "NOT_APPROVED", draftId, reason: "no valid approval for the current draft content", approvalUrl };
     }
-    this.d.audit.record(actor, "message.send.begin", draftId, { recipient: r0.recipient_jid, type: r0.message_type });
+    this.d.audit.record(actor, "message.send.begin", draftId, { recipient: r0.recipient_jid, type: r0.send_kind ?? r0.message_type });
 
     try {
       const opts = r0.quoted_message_id ? { quotedMessageId: r0.quoted_message_id } : undefined;
       const call =
         r0.message_type === "text"
           ? this.d.connection.sendText(r0.recipient_jid, r0.text!, opts)
-          : this.d.connection.sendMedia(r0.recipient_jid, { kind: r0.message_type, data: media!, mime: mediaInfo!.mime, fileName: mediaInfo!.originalName, caption: r0.caption ?? undefined }, opts);
+          : this.d.connection.sendMedia(r0.recipient_jid, { kind: r0.send_kind ?? (r0.message_type as "image" | "document"), data: media!, mime: mediaInfo!.mime, fileName: mediaInfo!.originalName, caption: r0.caption ?? undefined }, opts);
       const res = await this.withTimeout(call);
       const now = Date.now();
       db.transaction(() => {

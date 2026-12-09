@@ -2,7 +2,7 @@ import { useRef } from "react";
 import { api, fmtSize, fmtTime } from "../api";
 import { Card, CopyButton, useAction, usePoll } from "../ui";
 
-interface Item { id: string; originalName: string; mime: string; size: number; expiresAt: number; kind: "image" | "document" }
+interface Item { id: string; originalName: string; mime: string; size: number; expiresAt: number; kind: "image" | "document" | "audio" | "video" }
 
 export function Media({ notify }: { notify: (m: string, bad?: boolean) => void }) {
   const list = usePoll(() => api.get<{ items: Item[]; maxBytes: number }>("/api/media"), 0);
@@ -14,7 +14,7 @@ export function Media({ notify }: { notify: (m: string, bad?: boolean) => void }
     <div className="grid gap-4">
       <Card title="Upload a file">
         <p className="mut mb-2">Images, PDF, Word, Excel, PowerPoint, TXT or CSV up to {max} MB. Files are encrypted and deleted automatically when they expire.</p>
-        <input ref={file} type="file" className="input" accept="image/*,.pdf,.docx,.xlsx,.pptx,.txt,.csv" />
+        <input ref={file} type="file" className="input" accept="image/*,audio/*,video/*,.pdf,.docx,.xlsx,.pptx,.txt,.csv" />
         <button
           className="btn mt-2"
           disabled={busy}

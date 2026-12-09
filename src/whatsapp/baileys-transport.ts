@@ -188,10 +188,13 @@ export class BaileysTransport implements WaTransport {
   }
 
   sendMedia(jid: string, m: MediaPayload, opts?: SendOptions): Promise<SendResult> {
-    const content =
-      m.kind === "image"
-        ? { image: m.data, caption: m.caption, mimetype: m.mime }
-        : { document: m.data, fileName: m.fileName, mimetype: m.mime, caption: m.caption };
+    const content = {
+      image: { image: m.data, caption: m.caption, mimetype: m.mime },
+      video: { video: m.data, caption: m.caption, mimetype: m.mime },
+      audio: { audio: m.data, mimetype: m.mime },
+      voice_note: { audio: m.data, ptt: true, mimetype: "audio/ogg; codecs=opus" },
+      document: { document: m.data, fileName: m.fileName, mimetype: m.mime, caption: m.caption },
+    }[m.kind];
     return this.send(jid, content, opts);
   }
 
