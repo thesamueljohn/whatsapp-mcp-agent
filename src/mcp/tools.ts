@@ -184,6 +184,62 @@ export function registerTools(server: McpServer, deps: McpDeps, auth: AuthInfo |
   );
 
   server.registerTool(
+    "schedule_message",
+    {
+      title: "Schedule a WhatsApp message",
+      description:
+        "Schedules a message (text or one uploaded attachment, to a person or group) for later, optionally repeating daily or weekly. send_at must be ISO 8601 with a timezone offset, e.g. 2026-12-11T07:00:00+01:00 (the owner is normally in Africa/Lagos, +01:00). " +
+        "Only schedule what the user clearly asked for, and tell them the exact time, recipient and content. If the owner requires approval it will not send until approved in the dashboard. It is only sent while this server is running and WhatsApp is connected; more than 30 minutes late counts as missed.",
+      inputSchema: z.object({
+        recipient_jid: z.string().max(100).optional(),
+        recipient: z.string().max(100).optional(),
+        text: z.string().max(4096).optional(),
+        caption: z.string().max(4096).optional(),
+        attachment_ids: z.array(z.string().max(64)).max(1).optional(),
+        send_as: z.enum(["auto", "image", "document", "video", "audio", "voice_note"]).optional(),
+        send_at: z.iso.datetime({ offset: true }),
+        repeat: z.enum(["none", "daily", "weekly"]).default("none"),
+      }),
+      outputSchema: out({ status: z.string() }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    guarded<{ recipient_jid?: string; recipient?: string; text?: string; caption?: string; attachment_ids?: string[]; send_as?: SendAs; send_at: string; repeat: "none" | "daily" | "weekly" }>("whatsapp:send", (a) => {
+      const r = services.scheduler.create({ recipientJid: a.recipient_jid, recipient: a.recipient, text: a.text, caption: a.caption, attachmentIds: a.attachment_ids, sendAs: a.send_as, sendAt: Date.parse(a.send_at), repeat: a.repeat }, actor);
+      if (r.status === "scheduled") return result({ status: "scheduled", needs_owner_approval: r.schedule.status === "PENDING_APPROVAL", schedule: r.schedule });
+      if (r.status === "ambiguous") return result({ status: "ambiguous", candidates: r.candidates }, "Several recipients match. Ask the user which one, then retry with recipient_jid.");
+      if (r.status === "not_found") return result({ status: "not_found" }, "No matching recipient.", true);
+      return result({ status: "invalid", error: r.error }, r.error, true);
+    }),
+  );
+
+  server.registerTool(
+    "list_scheduled_messages",
+    {
+      title: "List scheduled messages",
+      description: "Upcoming and past scheduled messages with their status and last result.",
+      inputSchema: z.object({}),
+      outputSchema: out({ items: z.array(z.looseObject({ id: z.string() })) }),
+      annotations: READ,
+    },
+    guarded<object>("whatsapp:read", () => result({ items: services.scheduler.list() })),
+  );
+
+  server.registerTool(
+    "cancel_scheduled_message",
+    {
+      title: "Cancel a scheduled message",
+      description: "Cancels a scheduled message (including a repeating one) that has not been sent.",
+      inputSchema: z.object({ schedule_id: z.string().uuid() }),
+      outputSchema: out({ status: z.string() }),
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    guarded<{ schedule_id: string }>("whatsapp:send", ({ schedule_id }) => {
+      const ok = services.scheduler.cancel(schedule_id, actor);
+      return result({ status: ok ? "cancelled" : "not_cancellable" }, undefined, !ok);
+    }),
+  );
+
+  server.registerTool(
     "get_message_status",
     {
       title: "Get outgoing message status",

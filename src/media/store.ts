@@ -70,6 +70,11 @@ export class MediaStore implements MediaResolver {
     return r ? this.toInfo(r) : undefined;
   }
 
+  /** Extends (never shortens) how long a file is kept, e.g. until a scheduled send has run. */
+  keepUntil(id: string, ts: number): void {
+    this.db.prepare("UPDATE media SET expires_at = MAX(expires_at, ?) WHERE id = ?").run(ts, id);
+  }
+
   async read(id: string): Promise<Buffer> {
     const info = this.get(id);
     if (!info) throw new MediaError("Attachment not found", "not_found");

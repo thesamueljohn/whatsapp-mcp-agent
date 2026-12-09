@@ -118,6 +118,14 @@ export function mountApi(app: Express, s: Services, g: OwnerGuards, mcpUrl: stri
     res.json({ ok: s.messaging.reject(String(req.params.id), "owner") });
   });
 
+  // ---- scheduled messages ----
+  app.get("/api/schedules", read, (_req, res) => void res.json({ items: s.scheduler.list() }));
+  app.post("/api/schedules/:id/approve", fresh, (req, res) => {
+    const ok = s.scheduler.approve(String(req.params.id), "owner");
+    res.status(ok ? 200 : 409).json({ ok });
+  });
+  app.post("/api/schedules/:id/cancel", read, (req, res) => void res.json({ ok: s.scheduler.cancel(String(req.params.id), "owner") }));
+
   // ---- settings ----
   app.get("/api/settings", read, (_req, res) => void res.json(s.settings.all()));
   app.patch("/api/settings", read, (req, res, next) => {

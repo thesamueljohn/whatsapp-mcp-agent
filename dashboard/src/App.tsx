@@ -7,10 +7,11 @@ import { Contacts } from "./tabs/Contacts";
 import { Media } from "./tabs/Media";
 import { Approvals } from "./tabs/Approvals";
 import { Settings } from "./tabs/Settings";
+import { Scheduled } from "./tabs/Scheduled";
 
-const TABS = ["overview", "pairing", "contacts", "media", "approvals", "settings"] as const;
+const TABS = ["overview", "pairing", "contacts", "media", "approvals", "scheduled", "settings"] as const;
 type Tab = (typeof TABS)[number];
-const LABEL: Record<Tab, string> = { overview: "Overview", pairing: "Pairing", contacts: "Contacts", media: "Media", approvals: "Approvals", settings: "Settings" };
+const LABEL: Record<Tab, string> = { overview: "Overview", pairing: "Pairing", contacts: "Contacts", media: "Media", approvals: "Approvals", scheduled: "Scheduled", settings: "Settings" };
 
 const fromHash = (): Tab => {
   const h = location.hash.replace(/^#\/?/, "") as Tab;
@@ -75,6 +76,7 @@ export function App() {
         {tab === "contacts" && <Contacts notify={notify} />}
         {tab === "media" && <Media notify={notify} />}
         {tab === "approvals" && <Approvals notify={notify} onChange={overview.reload} />}
+        {tab === "scheduled" && <Scheduled notify={notify} />}
         {tab === "settings" && <Settings notify={notify} onChange={overview.reload} />}
       </main>
       {toast && <Toast msg={toast.msg} bad={toast.bad} onClose={() => setToast(null)} />}

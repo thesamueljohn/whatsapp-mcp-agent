@@ -55,6 +55,15 @@ export interface PrepareInput {
   quotedMessageId?: string;
 }
 
+export type ComposeError =
+  | { status: "ambiguous"; candidates: Candidate[] }
+  | { status: "not_found" }
+  | { status: "invalid"; error: string };
+
+export type Composed =
+  | { status: "ok"; jid: string; name: string; type: MessageType; text: string | null; caption: string | null; attachmentIds: string[]; attachmentHashes: string[]; sendAs: SendAs }
+  | ComposeError;
+
 export type PrepareResult =
   | { status: "prepared"; draft: DraftView }
   | { status: "ambiguous"; candidates: Candidate[] }
@@ -116,10 +125,10 @@ export class MessagingService {
     });
   }
 
-  prepare(input: PrepareInput, actor: string): PrepareResult {
+  /** Resolves the recipient and validates the content. Stores and sends nothing. */
+  compose(input: PrepareInput): Composed {
     let jid = input.recipientJid;
     let name: string | undefined;
-    let isGroup = false;
     if (!jid) {
       if (!input.recipient?.trim()) return { status: "invalid", error: "recipient or recipient_jid is required" };
       const r = this.d.directory.resolve(input.recipient);
@@ -127,12 +136,10 @@ export class MessagingService {
       if (r.status === "ambiguous") return { status: "ambiguous", candidates: r.candidates };
       jid = r.recipient.jid;
       name = r.recipient.name;
-      isGroup = r.recipient.isGroup;
     } else {
       if (!/^[\w.:-]+@(s\.whatsapp\.net|g\.us|lid)$/.test(jid)) return { status: "invalid", error: "malformed recipient_jid" };
       const known = this.d.directory.search(jid.split("@")[0]!, { limit: 5 }).find((c) => c.jid === jid);
       name = known?.name ?? jid;
-      isGroup = jid.endsWith("@g.us");
     }
 
     const ids = input.attachmentIds ?? [];
@@ -160,6 +167,14 @@ export class MessagingService {
     }
     const finalCaption = ids.length ? (caption ?? text) : null;
     const finalText = ids.length ? null : text;
+    const sendAs: SendAs = input.sendAsDocument ? "document" : (input.sendAs ?? "auto");
+    return { status: "ok", jid, name: name ?? jid, type, text: finalText, caption: finalCaption, attachmentIds: ids, attachmentHashes, sendAs };
+  }
+
+  prepare(input: PrepareInput, actor: string): PrepareResult {
+    const c = this.compose(input);
+    if (c.status !== "ok") return c;
+    const { jid, name, type, text: finalText, caption: finalCaption, attachmentIds: ids, attachmentHashes } = c;
     const now = Date.now();
     const id = randomUUID();
     const hash = MessagingService.contentHash({
@@ -171,9 +186,8 @@ export class MessagingService {
         `INSERT INTO drafts (id, recipient_jid, recipient_name, message_type, text, caption, attachment_ids, attachment_hashes, send_as_document, quoted_message_id, content_hash, send_kind, status, created_at, expires_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'AWAITING_APPROVAL', ?, ?)`,
       )
-      .run(id, jid, name ?? jid, isSendKind(type) ? "document" : type, finalText, finalCaption, JSON.stringify(ids), JSON.stringify(attachmentHashes), input.sendAsDocument ? 1 : 0, input.quotedMessageId ?? null, hash, isSendKind(type) ? type : null, now, now + DRAFT_TTL_MS);
+      .run(id, jid, name, isSendKind(type) ? "document" : type, finalText, finalCaption, JSON.stringify(ids), JSON.stringify(attachmentHashes), input.sendAsDocument ? 1 : 0, input.quotedMessageId ?? null, hash, isSendKind(type) ? type : null, now, now + DRAFT_TTL_MS);
     this.d.audit.record(actor, "draft.prepare", id, { recipient: jid, type, attachments: ids.length });
-    void isGroup;
     // Owner opted out of per-message approval: record an approval bound to this exact content right away.
     // Everything else (hash check, single use, kill switch, rate limit, audit) still applies at send time.
     if (!this.d.settings.get("requireApproval")) this.approve(id, "auto-approval (owner disabled per-message approval)");
