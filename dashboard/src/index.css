@@ -1,0 +1,13 @@
+@import "tailwindcss";
+@source "./";
+
+:root { --ac: #0b6e4f; }
+@media (prefers-color-scheme: dark) { :root { --ac: #3ac28f; } }
+body { @apply bg-white text-neutral-900 antialiased dark:bg-neutral-950 dark:text-neutral-100; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+.card { @apply rounded-xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-900; }
+.btn { @apply inline-flex min-h-10 items-center justify-center rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-50; background: var(--ac); }
+.btn-sec { @apply inline-flex min-h-10 items-center justify-center rounded-lg border border-neutral-300 bg-transparent px-4 py-2 text-sm font-semibold text-inherit disabled:opacity-50 dark:border-neutral-700; }
+.btn-bad { @apply inline-flex min-h-10 items-center justify-center rounded-lg bg-red-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50; }
+.input { @apply min-h-10 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-base dark:border-neutral-700 dark:bg-neutral-950; }
+.mut { @apply text-sm text-neutral-600 dark:text-neutral-400; }
+.h2 { @apply mb-2 text-base font-semibold; }

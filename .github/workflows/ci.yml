@@ -15,4 +15,7 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - run: npm --prefix dashboard ci
+      - run: npm --prefix dashboard run typecheck
+      - run: npm --prefix dashboard run build
       - run: npm audit --audit-level=high

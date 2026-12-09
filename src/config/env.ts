@@ -19,6 +19,8 @@ const schema = z.object({
     .default("claude.ai,claude.com")
     .transform((v) => v.split(",").map((h) => h.trim().toLowerCase()).filter(Boolean)),
   MAX_UPLOAD_MB: z.coerce.number().min(1).max(64).default(16),
+  /** Local UI development only: replaces WhatsApp with a fake transport. Refused in production. */
+  DEV_MOCK_WHATSAPP: z.enum(["0", "1"]).default("0"),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
 });
 
@@ -34,5 +36,6 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
   if (env.NODE_ENV === "production" && !env.PUBLIC_BASE_URL.startsWith("https://")) {
     throw new Error("Invalid environment configuration: PUBLIC_BASE_URL must be https in production");
   }
+  if (env.NODE_ENV === "production" && env.DEV_MOCK_WHATSAPP === "1") throw new Error("Invalid environment configuration: DEV_MOCK_WHATSAPP is not allowed in production");
   return env;
 }

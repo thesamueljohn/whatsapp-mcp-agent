@@ -20,6 +20,7 @@ import { ConnectionManager } from "./whatsapp/connection.js";
 import { ContactsDirectory } from "./whatsapp/contacts.js";
 import { bindEvents } from "./whatsapp/events.js";
 import { HistoryStore } from "./whatsapp/history.js";
+import { DevTransport } from "./whatsapp/dev-transport.js";
 import type { WaTransport } from "./whatsapp/transport.js";
 
 export interface Services {
@@ -53,11 +54,11 @@ export function createServices(env: Env, logger: Logger, overrides: { db?: Db; t
   const history = new HistoryStore(db, cipher);
   const transport =
     overrides.transport ??
-    new BaileysTransport({
+    (env.DEV_MOCK_WHATSAPP === "1" ? new DevTransport() : new BaileysTransport({
       loadAuth: () => createSqliteAuthState(db, cipher),
       logger,
       syncHistory: () => settings.get("historySyncEnabled"),
-    });
+    }));
   const connection = new ConnectionManager(transport, logger);
   const mediaStore = new MediaStore(db, cipher, env.DATA_DIR, { maxBytes: env.MAX_UPLOAD_MB * 1_048_576, ttlMs: () => settings.get("mediaRetentionHours") * 3_600_000 });
   const uploads = new UploadSessions(db, env.PUBLIC_BASE_URL);

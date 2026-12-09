@@ -32,6 +32,8 @@ const safeNext = (n: unknown): string => (typeof n === "string" && /^\/[A-Za-z0-
 
 export interface OwnerGuards {
   needSession: (fresh: boolean) => RequestHandler;
+  /** Loads the owner session and enforces same-origin on state-changing requests. */
+  load: RequestHandler;
 }
 
 export function mountOwnerRoutes(d: OwnerRouteDeps): OwnerGuards {
@@ -56,7 +58,7 @@ export function mountOwnerRoutes(d: OwnerRouteDeps): OwnerGuards {
     const raw = req.cookies?.[COOKIE] as string | undefined;
     req.ownerRaw = raw;
     req.ownerSession = owner.getSession(raw) ?? undefined;
-    if (req.method === "POST") {
+    if (req.method !== "GET" && req.method !== "HEAD") {
       const o = req.get("origin");
       if (o && o !== origin) return void res.status(403).send("Cross-origin request refused");
     }
@@ -67,10 +69,10 @@ export function mountOwnerRoutes(d: OwnerRouteDeps): OwnerGuards {
     const s = req.ownerSession;
     const wantsJson = req.is("application/json") || req.get("accept")?.includes("application/json");
     if (!s || (fresh && !s.fresh)) {
-      if (req.method === "GET") return void res.redirect(`/login?next=${encodeURIComponent(safeNext(req.originalUrl))}`);
+      if (req.method === "GET" && !req.originalUrl.startsWith("/api")) return void res.redirect(`/login?next=${encodeURIComponent(safeNext(req.originalUrl))}`);
       return void res.status(401).json({ error: wantsJson ? "Please sign in again (fresh authentication required)." : "reauth" });
     }
-    if (req.method === "POST" && !csrfOk(req)) return void res.status(403).json({ error: "Invalid CSRF token" });
+    if (req.method !== "GET" && req.method !== "HEAD" && !csrfOk(req)) return void res.status(403).json({ error: "Invalid CSRF token" });
     next();
   };
 
@@ -244,7 +246,7 @@ ${open ? (fresh ? `<form method="post" action="/approve/${esc(v.draftId)}/approv
     messaging.reject(String(req.params.id), "owner");
     res.send(page("Rejected", "<h1>Rejected</h1><p>The message will not be sent.</p>", { script: false }));
   });
-  const guards: OwnerGuards = { needSession };
+  const guards: OwnerGuards = { needSession, load };
   // Error handler for this router group (never leak internals).
   app.use(["/setup", "/login", "/security", "/interaction", "/approve"], (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     d.logger.error({ err }, "owner route error");

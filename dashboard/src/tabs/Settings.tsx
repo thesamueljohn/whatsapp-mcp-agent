@@ -1,0 +1,92 @@
+import { useEffect, useState } from "react";
+import { api, fmtTime } from "../api";
+import { Card, useAction, usePoll } from "../ui";
+
+interface S { historySyncEnabled: boolean; messageRetentionDays: number; mediaRetentionHours: number; sendingDisabled: boolean; maxSendsPerHour: number; defaultRegion: string }
+interface Client { clientId: string; name: string; grantedAt: number; scopes: string[] }
+interface Audit { id: number; ts: number; actor: string; action: string; target: string | null }
+
+export function Settings({ notify, onChange }: { notify: (m: string, bad?: boolean) => void; onChange: () => void }) {
+  const settings = usePoll(() => api.get<S>("/api/settings"), 0);
+  const clients = usePoll(() => api.get<{ clients: Client[] }>("/api/clients"), 0);
+  const audit = usePoll(() => api.get<{ items: Audit[] }>("/api/audit?limit=30"), 0);
+  const { busy, run } = useAction(notify);
+  const [form, setForm] = useState<S | null>(null);
+  useEffect(() => { if (settings.data) setForm(settings.data); }, [settings.data]);
+  if (!form) return <p className="mut">Loading...</p>;
+
+  const save = (patch: Partial<S> & { purgeHistory?: boolean }, ok: string) =>
+    run(async () => { settings.setData(await api.patch<S>("/api/settings", patch)); onChange(); }, ok);
+  const num = (k: keyof S, label: string, min: number, max: number) => (
+    <label className="block">
+      <span className="mut">{label}</span>
+      <input className="input" type="number" min={min} max={max} value={form[k] as number} onChange={(e) => setForm({ ...form, [k]: Number(e.target.value) })} />
+    </label>
+  );
+
+  return (
+    <div className="grid gap-4">
+      <Card title="Emergency sending kill switch" className={form.sendingDisabled ? "!border-red-700" : ""}>
+        <p className="mut mb-3">{form.sendingDisabled ? "Sending is OFF. No message can be sent, even if approved." : "Immediately blocks every outgoing message. Turning it on needs no re-sign-in; turning it back off does."}</p>
+        <button className={form.sendingDisabled ? "btn" : "btn-bad"} disabled={busy} onClick={() => save({ sendingDisabled: !form.sendingDisabled }, form.sendingDisabled ? "Sending re-enabled" : "Sending disabled")}>
+          {form.sendingDisabled ? "Re-enable sending" : "Disable all sending now"}
+        </button>
+      </Card>
+
+      <Card title="Message history">
+        <label className="flex items-start gap-3">
+          <input type="checkbox" className="mt-1 size-5" checked={form.historySyncEnabled} onChange={(e) => setForm({ ...form, historySyncEnabled: e.target.checked })} />
+          <span>Store message contents locally (encrypted) so your assistant can search recent conversations. Off by default; only new messages are kept, for the retention period below.</span>
+        </label>
+        {num("messageRetentionDays", "Keep messages for (days)", 1, 365)}
+        {num("mediaRetentionHours", "Keep uploaded files for (hours)", 1, 168)}
+      </Card>
+
+      <Card title="Limits">
+        {num("maxSendsPerHour", "Maximum messages sent per hour", 1, 200)}
+        <label className="mt-2 block">
+          <span className="mut">Default phone region (ISO country code)</span>
+          <input className="input" maxLength={2} value={form.defaultRegion} onChange={(e) => setForm({ ...form, defaultRegion: e.target.value.toUpperCase() })} />
+        </label>
+      </Card>
+
+      <div className="flex flex-wrap gap-2">
+        <button className="btn" disabled={busy} onClick={() => save({ historySyncEnabled: form.historySyncEnabled, messageRetentionDays: form.messageRetentionDays, mediaRetentionHours: form.mediaRetentionHours, maxSendsPerHour: form.maxSendsPerHour, defaultRegion: form.defaultRegion }, "Settings saved")}>Save settings</button>
+        {settings.data?.historySyncEnabled && !form.historySyncEnabled && (
+          <button className="btn-bad" disabled={busy} onClick={() => save({ historySyncEnabled: false, purgeHistory: true }, "History disabled and deleted")}>Turn off and delete stored messages</button>
+        )}
+      </div>
+
+      <Card title="Authorised AI clients">
+        {!clients.data || clients.data.clients.length === 0 ? <p className="mut">No AI client is currently authorised.</p> : (
+          <ul className="divide-y divide-neutral-200 dark:divide-neutral-800">
+            {clients.data.clients.map((c) => (
+              <li key={c.clientId} className="flex items-start justify-between gap-3 py-2">
+                <div className="min-w-0">
+                  <div className="truncate font-semibold">{c.name}</div>
+                  <div className="mut text-xs">{c.scopes.join(", ") || "no scopes"} - authorised {fmtTime(c.grantedAt)}</div>
+                </div>
+                <button className="btn-bad" disabled={busy} onClick={() => run(async () => { await api.post(`/api/clients/${encodeURIComponent(c.clientId)}/revoke`); await clients.reload(); }, "Access revoked")}>Revoke</button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {clients.data && clients.data.clients.length > 1 && (
+          <button className="btn-bad mt-3" disabled={busy} onClick={() => { if (confirm("Revoke access for every AI client?")) void run(async () => { await api.post("/api/clients/revoke-all"); await clients.reload(); }, "All access revoked"); }}>Revoke all</button>
+        )}
+        <p className="mut mt-3">Revoking needs a recent sign-in. <a className="font-semibold underline" href="/security">Security page</a> (passkeys)</p>
+      </Card>
+
+      <Card title="Audit log">
+        <ul className="divide-y divide-neutral-200 text-sm dark:divide-neutral-800">
+          {audit.data?.items.map((a) => (
+            <li key={a.id} className="flex justify-between gap-2 py-1.5">
+              <span className="min-w-0 truncate"><b>{a.action}</b> <span className="mut">{a.actor}{a.target ? ` - ${a.target.slice(0, 18)}` : ""}</span></span>
+              <span className="mut shrink-0 text-xs">{fmtTime(a.ts)}</span>
+            </li>
+          ))}
+        </ul>
+      </Card>
+    </div>
+  );
+}

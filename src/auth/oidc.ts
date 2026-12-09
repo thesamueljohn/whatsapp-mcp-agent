@@ -142,3 +142,45 @@ export function createOidcProvider(o: OidcOptions): Provider {
 export function revokeAllOAuthAccess(db: Db): void {
   db.prepare("DELETE FROM oauth_records WHERE model IN ('AccessToken','RefreshToken','AuthorizationCode','Grant','Session','Interaction')").run();
 }
+
+export interface AuthorizedClient {
+  clientId: string;
+  name: string;
+  grantedAt: number;
+  scopes: string[];
+}
+
+/** Lists clients the owner has authorised (one entry per client), newest first. */
+export function listAuthorizedClients(db: Db, cipher: Cipher): AuthorizedClient[] {
+  const grants = db.prepare("SELECT id, payload_enc FROM oauth_records WHERE model = 'Grant' AND (expires_at IS NULL OR expires_at > ?)").all(Date.now()) as { id: string; payload_enc: string }[];
+  const byClient = new Map<string, AuthorizedClient>();
+  for (const g of grants) {
+    const p = JSON.parse(cipher.decryptString(g.payload_enc, `oauth:Grant:${g.id}`)) as { clientId?: string; iat?: number; resources?: Record<string, string> };
+    if (!p.clientId) continue;
+    const scopes = Object.values(p.resources ?? {}).flatMap((s) => s.split(" ")).filter((s) => (MCP_SCOPES as readonly string[]).includes(s));
+    const prev = byClient.get(p.clientId);
+    const grantedAt = (p.iat ?? 0) * 1000;
+    if (prev) {
+      prev.scopes = [...new Set([...prev.scopes, ...scopes])];
+      prev.grantedAt = Math.max(prev.grantedAt, grantedAt);
+      continue;
+    }
+    const row = db.prepare("SELECT payload_enc FROM oauth_records WHERE model = 'Client' AND id = ?").get(p.clientId) as { payload_enc: string } | undefined;
+    const meta = row ? (JSON.parse(cipher.decryptString(row.payload_enc, `oauth:Client:${p.clientId}`)) as { client_name?: string }) : undefined;
+    byClient.set(p.clientId, { clientId: p.clientId, name: meta?.client_name ?? p.clientId, grantedAt, scopes });
+  }
+  return [...byClient.values()].sort((a, b) => b.grantedAt - a.grantedAt);
+}
+
+/** Revokes every grant, token and session belonging to one client. */
+export function revokeClient(db: Db, cipher: Cipher, clientId: string): number {
+  const grants = db.prepare("SELECT id, payload_enc FROM oauth_records WHERE model = 'Grant'").all() as { id: string; payload_enc: string }[];
+  let n = 0;
+  for (const g of grants) {
+    const p = JSON.parse(cipher.decryptString(g.payload_enc, `oauth:Grant:${g.id}`)) as { clientId?: string };
+    if (p.clientId !== clientId) continue;
+    db.prepare("DELETE FROM oauth_records WHERE grant_id = ? OR (model = 'Grant' AND id = ?)").run(g.id, g.id);
+    n++;
+  }
+  return n;
+}

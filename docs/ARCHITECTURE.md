@@ -42,3 +42,12 @@ Not yet built: media tools (`list_media`, `import_media_from_url`, `create_uploa
 | 19 | Retention: media TTL from setting (default 24 h); cleanup job deletes files + rows. | Minimise stored personal data. |
 
 Limitations: Google Drive import is not implemented (Drive "share" pages are not direct downloads); optional video/audio sending deferred until text/image/document flows are proven live. Native ChatGPT file parameters are not used; the upload-link flow is the cross-client path.
+
+## Phase 5 decisions (dashboard)
+| # | Decision | Reason |
+|---|---|---|
+| 20 | Dashboard = React 19 + Vite 8 + Tailwind 4 SPA (hash-routed), served from  only to a signed-in owner; hashed assets under . All data via , owner session + CSRF header only (an MCP bearer token gets 401). | No client secrets in the browser; same trust boundary as the approval pages. |
+| 21 | "Fresh" authentication (passkey/TOTP within 5 min) is required for: approving a message, resetting the WhatsApp session, pairing codes, revoking clients, and any settings change except **engaging** the kill switch (always immediate). Re-enabling sending needs fresh auth. | Fail-safe asymmetry: stopping is easy, resuming is deliberate. |
+| 22 |  (not no-referrer). | Browsers send  on same-origin form posts under no-referrer, which our CSRF origin check rightly rejects; found by driving the real UI. |
+| 23 | Tailwind's native oxide bindings are pinned as optionalDependencies (win32-x64, linux-x64-gnu) plus . | npm can skip optional native bindings, leaving only the WASM scanner, which silently generated no utility classes. |
+| 24 |  swaps in a fake transport for UI work; refused when NODE_ENV=production. | Verify UI without contacting WhatsApp. |

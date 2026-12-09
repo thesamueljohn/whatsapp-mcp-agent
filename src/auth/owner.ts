@@ -174,7 +174,7 @@ export class OwnerAuth {
     const pending = this.pendingTotp.get(key);
     if (!pending || pending.exp < this.now()) return null;
     if (this.hasCredentials() && !this.setupSessions.has(key) && !this.getSession(rawSession)?.fresh) return null;
-    const r = verifySync({ secret: pending.secret, token: code });
+    const r = verifySync({ secret: pending.secret, token: code, epochTolerance: 30 });
     if (!r.valid) return null;
     this.saveCred("totp-main", "totp", { secret: pending.secret, lastStep: (r as { timeStep?: number }).timeStep ?? 0 });
     this.pendingTotp.delete(key);

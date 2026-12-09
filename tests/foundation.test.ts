@@ -48,7 +48,8 @@ describe("database", () => {
 describe("app shell", () => {
   it("serves health, readiness and unauthenticated 401 on /mcp", async () => {
     const { app } = makeTestApp();
-    await request(app).get("/healthz").expect(200);
+    const h = await request(app).get("/healthz").expect(200);
+    expect(h.headers["referrer-policy"]).toBe("same-origin"); // not no-referrer: browsers would send Origin: null on form posts
     await request(app).get("/readyz").expect(200);
     await request(app).get("/whatsapp/health").expect(200, /DISCONNECTED/);
     const r = await request(app).post("/mcp").set("Host", "localhost").send({});

@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import express, { type Express } from "express";
 import cookieParser from "cookie-parser";
 import helmet from "helmet";
@@ -9,6 +12,7 @@ import type { Logger } from "pino";
 import { MCP_SCOPES } from "./auth/oidc.js";
 import { createMcpServer } from "./mcp/server.js";
 import type { Services } from "./services.js";
+import { mountApi } from "./web/api-routes.js";
 import { mountMediaRoutes } from "./web/media-routes.js";
 import { mountOwnerRoutes } from "./web/owner-routes.js";
 
@@ -22,6 +26,8 @@ export function createApp(deps: { logger: Logger; services: Services }): Express
   app.set("trust proxy", 1);
   app.use(
     helmet({
+      // "no-referrer" makes browsers send `Origin: null` on same-origin form posts, which our CSRF origin check would reject.
+      referrerPolicy: { policy: "same-origin" },
       contentSecurityPolicy: {
         directives: {
           // OAuth consent/approval forms redirect to the client's callback after submit.
@@ -61,6 +67,17 @@ export function createApp(deps: { logger: Logger; services: Services }): Express
   const guards = mountOwnerRoutes({ app, owner: services.owner, provider: services.provider, messaging: services.messaging, audit: services.audit, db: services.db, publicBaseUrl: services.env.PUBLIC_BASE_URL, logger });
 
   mountMediaRoutes({ app, needSession: guards.needSession, owner: services.owner, store: services.mediaStore, uploads: services.uploads, messaging: services.messaging, audit: services.audit, logger });
+
+  mountApi(app, services, guards, services.mcpUrl);
+
+  // Dashboard SPA: shell only after owner sign-in; hashed assets are public (they contain no data).
+  const dashDir = join(dirname(fileURLToPath(import.meta.url)), "..", "dashboard", "dist");
+  app.use("/dash", express.static(join(dashDir, "dash"), { maxAge: "1y", immutable: true, index: false, fallthrough: false }));
+  app.get("/", guards.load, (req, res) => {
+    if (!existsSync(join(dashDir, "index.html"))) return void res.status(503).type("text").send("Dashboard not built. Run: npm run build:dashboard");
+    if (!req.ownerSession) return void res.redirect("/login?next=/");
+    res.set("Cache-Control", "no-store").sendFile(join(dashDir, "index.html"));
+  });
 
   // oidc-provider is a Koa app; it must see the raw request, so no Express body parsers run before it.
   const oidc = services.provider.callback();

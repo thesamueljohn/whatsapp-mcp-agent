@@ -35,5 +35,13 @@
 - [ ] Live send of image/PDF to a real WhatsApp account (needs pairing)
 - [ ] Google Drive import, video/audio (deferred)
 
+## Phase 5 — Dashboard (done locally, not yet pushed)
+- [x] Owner JSON API (overview, pairing QR/code, connect/reconnect/disconnect/reset, contacts+aliases, media, approvals, settings, clients, audit) with CSRF + fresh-auth rules
+- [x] SPA: Overview, Pairing, Contacts, Media, Approvals, Settings (kill switch, retention, limits, client revocation, audit); verified in a real browser at desktop and 375px mobile widths, no horizontal overflow
+- [x] Bugs found by real-browser run and fixed: Origin: null under no-referrer; TOTP enrolment window; Tailwind scanner
+- [x] 135 tests pass
+- [ ] Passkey registration/login still untested with a real authenticator
+- [ ] Encrypted backups + restore script (Phase 6)
+
 ## Blockers / needs owner
 - GitHub repo creation, Railway provisioning (cost approval), WhatsApp pairing, passkey enrollment, any real send.

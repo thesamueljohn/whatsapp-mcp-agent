@@ -107,6 +107,8 @@ export class ConnectionManager extends EventEmitter {
       if (this.state === "LOGGED_OUT") await this.transport.clearSession();
       this.attempt = 0;
       this.pairingCycles = 0;
+      // Never leave a previous socket running (e.g. start while already connected).
+      if (this.state !== "DISCONNECTED" && this.state !== "LOGGED_OUT" && this.state !== "ERROR") await this.closeSocket();
       await this.openSocket("CONNECTING");
     });
   }
