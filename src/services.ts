@@ -58,6 +58,7 @@ export function createServices(env: Env, logger: Logger, overrides: { db?: Db; t
       loadAuth: () => createSqliteAuthState(db, cipher),
       logger,
       syncHistory: () => settings.get("historySyncEnabled"),
+      needsContactNames: () => !directory.hasSavedNames(),
     }));
   const connection = new ConnectionManager(transport, logger);
   const mediaStore = new MediaStore(db, cipher, env.DATA_DIR, { maxBytes: env.MAX_UPLOAD_MB * 1_048_576, ttlMs: () => settings.get("mediaRetentionHours") * 3_600_000 });

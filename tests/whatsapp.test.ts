@@ -242,6 +242,16 @@ describe("contacts directory", () => {
     });
   });
 
+  it("shows the saved address-book name, not the WhatsApp push name, once known", () => {
+    const { d } = setup();
+    d.upsertContacts([{ jid: "999@lid", lid: "999@lid", pushName: "NBL 🥹❤️!!!" }]);
+    d.upsertContacts([{ jid: "2348034444444@s.whatsapp.net", lid: "999@lid", phoneJid: "2348034444444@s.whatsapp.net", name: "Tolu Brother" }]);
+    expect(d.hasSavedNames()).toBe(true);
+    const hit = d.search("Tolu")[0];
+    expect(hit?.name).toBe("Tolu Brother");
+    expect(d.search("NBL")[0]?.name).toBe("Tolu Brother");
+  });
+
   it("lists recent chats newest first", () => {
     const { d } = setup();
     d.upsertChats([{ jid: "2348031111111@s.whatsapp.net", lastMessageAt: 10 }]);

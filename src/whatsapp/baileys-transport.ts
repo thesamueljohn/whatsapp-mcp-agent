@@ -1,4 +1,5 @@
 import makeWASocket, {
+  ALL_WA_PATCH_NAMES,
   Browsers,
   DisconnectReason,
   makeCacheableSignalKeyStore,
@@ -53,6 +54,8 @@ export interface BaileysTransportOptions {
   loadAuth: () => SqliteAuthState;
   logger: Logger;
   syncHistory: () => boolean;
+  /** True while no address-book (saved) contact names are known yet; triggers a one-off app-state resync. */
+  needsContactNames?: () => boolean;
 }
 
 export class BaileysTransport implements WaTransport {
@@ -74,14 +77,24 @@ export class BaileysTransport implements WaTransport {
       browser: Browsers.appropriate("WhatsApp Agent"),
       syncFullHistory: false,
       markOnlineOnConnect: false,
-      shouldSyncHistoryMessage: () => this.opts.syncHistory(),
+      // History sync is what delivers LID mappings and the address-book app state (saved contact names).
+      // Message bodies from it are still discarded unless the owner enabled history storage (see events.ts).
+      shouldSyncHistoryMessage: ({ syncType }) => syncType !== proto.HistorySync.HistorySyncType.FULL || this.opts.syncHistory(),
     });
     this.sock = sock;
 
     sock.ev.on("creds.update", () => void auth.saveCreds());
     sock.ev.on("connection.update", (u) => {
       if (u.qr) listener({ type: "qr", qr: u.qr });
-      if (u.connection === "open") listener({ type: "open", selfJid: sock.user?.id });
+      if (u.connection === "open") {
+        listener({ type: "open", selfJid: sock.user?.id });
+        if (this.opts.needsContactNames?.()) {
+          // Sessions paired without app-state sync never received saved contact names; fetch them once.
+          setTimeout(() => {
+            sock.resyncAppState(ALL_WA_PATCH_NAMES, true).catch((err: unknown) => log.warn({ err }, "contact name resync failed"));
+          }, 10_000).unref();
+        }
+      }
       if (u.connection === "close") {
         const code = (u.lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output?.statusCode;
         listener({ type: "close", reason: mapClose(code), code });

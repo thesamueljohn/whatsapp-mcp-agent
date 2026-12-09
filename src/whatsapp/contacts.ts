@@ -43,6 +43,11 @@ export class ContactsDirectory {
     })();
   }
 
+  /** True once at least one address-book (saved) contact name has been received. */
+  hasSavedNames(): boolean {
+    return this.db.prepare("SELECT 1 FROM contacts WHERE display_name IS NOT NULL AND is_group = 0 LIMIT 1").get() !== undefined;
+  }
+
   /** Folds a LID-only row into its phone-number row once the mapping is known. */
   linkLid(lid: string, pn: string): void {
     this.db.transaction(() => {
