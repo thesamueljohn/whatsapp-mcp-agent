@@ -126,3 +126,14 @@ node dist/cli/restore.js <file> --force    # specific backup, replacing the curr
 - Single instance and SQLite by design; the storage and WhatsApp layers sit behind interfaces so PostgreSQL or the official WhatsApp API could replace them.
 
 See `docs/ARCHITECTURE.md` for design decisions and `docs/PROGRESS.md` for status.
+
+## Groups, media, scheduling and bulk sends
+
+Ask your assistant in plain words, for example:
+
+- "Send *Rehearsal is at 5* to the Choir group."
+- "Send this audio to Tolu as a voice note." (audio, video and documents are uploaded first; non-Opus audio needs `ffmpeg`)
+- "Send the choir group this reminder every Saturday at 7am." Manage it under **Scheduled**. It sends only while the server is running; more than 30 minutes late counts as missed.
+- "Send *Hi {first_name}, don't forget Sunday* to Ada, Bola and Chi." You must always confirm the list under **Bulk**. Messages go out 30-90 s apart, within the hourly and daily limits; anyone who replies "stop" is skipped.
+
+WhatsApp can restrict numbers that send repetitive or unwanted messages. The limits reduce that risk but cannot remove it.
