@@ -1,0 +1,180 @@
+import makeWASocket, {
+  Browsers,
+  DisconnectReason,
+  makeCacheableSignalKeyStore,
+  proto,
+  type WAMessage,
+  type WASocket,
+} from "baileys";
+import type { Logger } from "pino";
+import type { SqliteAuthState } from "./auth-store.js";
+import type {
+  CloseReason,
+  IncomingMessage,
+  MediaPayload,
+  SendOptions,
+  SendResult,
+  TransportListener,
+  WaTransport,
+} from "./transport.js";
+
+const STATUS = proto.WebMessageInfo.Status;
+
+function toIncoming(m: WAMessage): IncomingMessage | null {
+  const id = m.key.id;
+  const chatJid = m.key.remoteJid;
+  if (!id || !chatJid || chatJid === "status@broadcast") return null;
+  const msg = m.message;
+  const text = msg?.conversation ?? msg?.extendedTextMessage?.text ?? msg?.imageMessage?.caption ?? msg?.documentMessage?.caption ?? undefined;
+  const type = msg ? (Object.keys(msg)[0] ?? "unknown") : "unknown";
+  const ts = Number(m.messageTimestamp ?? 0) * 1000;
+  return { id, chatJid, fromMe: !!m.key.fromMe, senderJid: m.key.participant ?? undefined, ts, type, text: text ?? undefined };
+}
+
+function mapClose(code: number | undefined): CloseReason {
+  switch (code) {
+    case DisconnectReason.loggedOut:
+      return "logged_out";
+    case DisconnectReason.restartRequired:
+      return "restart_required";
+    case DisconnectReason.connectionReplaced:
+      return "replaced";
+    case DisconnectReason.connectionClosed:
+    case DisconnectReason.connectionLost:
+    case DisconnectReason.unavailableService:
+      return "connection_lost";
+    default:
+      return "other";
+  }
+}
+
+export interface BaileysTransportOptions {
+  /** Called to (re)load the auth state, so each socket starts from persisted credentials. */
+  loadAuth: () => SqliteAuthState;
+  logger: Logger;
+  syncHistory: () => boolean;
+}
+
+export class BaileysTransport implements WaTransport {
+  private sock?: WASocket;
+  private auth?: SqliteAuthState;
+
+  constructor(private readonly opts: BaileysTransportOptions) {}
+
+  hasSession(): boolean {
+    return (this.auth ?? this.opts.loadAuth()).hasCreds();
+  }
+
+  async start(listener: TransportListener): Promise<void> {
+    const auth = (this.auth = this.opts.loadAuth());
+    const log = this.opts.logger.child({ component: "baileys" });
+    const sock = makeWASocket({
+      auth: { creds: auth.state.creds, keys: makeCacheableSignalKeyStore(auth.state.keys, log) },
+      logger: log,
+      browser: Browsers.appropriate("WhatsApp Agent"),
+      syncFullHistory: false,
+      markOnlineOnConnect: false,
+      shouldSyncHistoryMessage: () => this.opts.syncHistory(),
+    });
+    this.sock = sock;
+
+    sock.ev.on("creds.update", () => void auth.saveCreds());
+    sock.ev.on("connection.update", (u) => {
+      if (u.qr) listener({ type: "qr", qr: u.qr });
+      if (u.connection === "open") listener({ type: "open", selfJid: sock.user?.id });
+      if (u.connection === "close") {
+        const code = (u.lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output?.statusCode;
+        listener({ type: "close", reason: mapClose(code), code });
+      }
+    });
+    const contacts = (list: { id: string; lid?: string; phoneNumber?: string; name?: string; notify?: string }[]) =>
+      listener({
+        type: "contacts",
+        contacts: list.map((c) => ({
+          jid: c.phoneNumber ?? c.id,
+          lid: c.lid ?? (c.id.endsWith("@lid") ? c.id : undefined),
+          phoneJid: c.phoneNumber ?? (c.id.endsWith("@s.whatsapp.net") ? c.id : undefined),
+          name: c.name,
+          pushName: c.notify,
+        })),
+      });
+    sock.ev.on("contacts.upsert", contacts);
+    sock.ev.on("contacts.update", (u) => contacts(u.filter((c): c is typeof c & { id: string } => !!c.id)));
+    sock.ev.on("lid-mapping.update", (m) => listener({ type: "lid-mapping", lid: m.lid, pn: m.pn }));
+    const chats = (list: { id?: string | null; name?: string | null; conversationTimestamp?: unknown; unreadCount?: number | null }[]) =>
+      listener({
+        type: "chats",
+        chats: list.flatMap((c) =>
+          c.id
+            ? [{ jid: c.id, name: c.name ?? undefined, lastMessageAt: c.conversationTimestamp ? Number(c.conversationTimestamp) * 1000 : undefined, unreadCount: c.unreadCount ?? undefined }]
+            : [],
+        ),
+      });
+    sock.ev.on("chats.upsert", chats);
+    sock.ev.on("chats.update", chats);
+    sock.ev.on("messaging-history.set", (h) => {
+      for (const m of h.lidPnMappings ?? []) listener({ type: "lid-mapping", lid: m.lid, pn: m.pn });
+      contacts(h.contacts);
+      chats(h.chats);
+      const msgs = h.messages.map(toIncoming).filter((m): m is IncomingMessage => m !== null);
+      if (msgs.length) listener({ type: "messages", messages: msgs, history: true });
+    });
+    sock.ev.on("messages.upsert", ({ messages }) => {
+      const msgs = messages.map(toIncoming).filter((m): m is IncomingMessage => m !== null);
+      if (msgs.length) listener({ type: "messages", messages: msgs, history: false });
+    });
+    sock.ev.on("messages.update", (updates) => {
+      for (const u of updates) {
+        const id = u.key.id;
+        const status = u.update.status;
+        if (!id || !u.key.fromMe || status === undefined || status === null) continue;
+        if (status === STATUS.ERROR) listener({ type: "ack", waMessageId: id, status: "failed" });
+        else if (status === STATUS.SERVER_ACK) listener({ type: "ack", waMessageId: id, status: "server" });
+        else if (status === STATUS.DELIVERY_ACK) listener({ type: "ack", waMessageId: id, status: "delivered" });
+        else if (status === STATUS.READ || status === STATUS.PLAYED) listener({ type: "ack", waMessageId: id, status: "read" });
+      }
+    });
+  }
+
+  async stop(): Promise<void> {
+    const sock = this.sock;
+    this.sock = undefined;
+    if (!sock) return;
+    sock.ev.removeAllListeners("connection.update");
+    try {
+      sock.end(undefined);
+    } catch {
+      /* already closed */
+    }
+  }
+
+  async requestPairingCode(phoneDigits: string): Promise<string> {
+    if (!this.sock) throw new Error("Socket not started");
+    return this.sock.requestPairingCode(phoneDigits);
+  }
+
+  private async send(jid: string, content: Parameters<WASocket["sendMessage"]>[1], opts?: SendOptions): Promise<SendResult> {
+    if (!this.sock) throw new Error("Socket not started");
+    const quoted = opts?.quotedMessageId ? { quoted: { key: { remoteJid: jid, id: opts.quotedMessageId }, message: {} } as WAMessage } : undefined;
+    const res = await this.sock.sendMessage(jid, content, quoted);
+    if (!res?.key.id) throw new Error("WhatsApp returned no message id");
+    return { waMessageId: res.key.id, timestamp: Number(res.messageTimestamp ?? Date.now() / 1000) * 1000 };
+  }
+
+  sendText(jid: string, text: string, opts?: SendOptions): Promise<SendResult> {
+    return this.send(jid, { text }, opts);
+  }
+
+  sendMedia(jid: string, m: MediaPayload, opts?: SendOptions): Promise<SendResult> {
+    const content =
+      m.kind === "image"
+        ? { image: m.data, caption: m.caption, mimetype: m.mime }
+        : { document: m.data, fileName: m.fileName, mimetype: m.mime, caption: m.caption };
+    return this.send(jid, content, opts);
+  }
+
+  async clearSession(): Promise<void> {
+    (this.auth ?? this.opts.loadAuth()).clear();
+    this.auth = undefined;
+  }
+}

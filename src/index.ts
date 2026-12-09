@@ -1,27 +1,35 @@
-import { join } from "node:path";
 import { loadEnv } from "./config/env.js";
 import { createLogger } from "./logger.js";
-import { openDb } from "./database/db.js";
-import { migrate } from "./database/migrate.js";
+import { createServices } from "./services.js";
 import { createApp } from "./app.js";
 
 const env = loadEnv();
 const logger = createLogger(env.LOG_LEVEL);
-const db = openDb(join(env.DATA_DIR, "app.db"));
-logger.info({ applied: migrate(db) }, "migrations complete");
+const services = createServices(env, logger);
 
-const server = createApp({ logger }).listen(env.PORT, () => logger.info({ port: env.PORT }, "listening"));
+const server = createApp({ logger, services }).listen(env.PORT, () => logger.info({ port: env.PORT }, "listening"));
+
+// Resume the linked-device session after a restart/deploy. With no stored session we wait for the
+// owner to start pairing from the dashboard rather than spinning up QR cycles unattended.
+if (services.transport.hasSession()) {
+  services.connection.start().catch((err) => logger.error({ err }, "failed to start whatsapp"));
+} else {
+  logger.info("no WhatsApp session stored; waiting for owner to pair");
+}
 
 let closing = false;
-function shutdown(signal: string): void {
+async function shutdown(signal: string): Promise<void> {
   if (closing) return;
   closing = true;
   logger.info({ signal }, "shutting down");
+  setTimeout(() => process.exit(1), 10_000).unref();
+  await services.connection.shutdown().catch((err) => logger.error({ err }, "whatsapp shutdown failed"));
   server.close(() => {
-    db.close();
+    services.db.close();
     process.exit(0);
   });
-  setTimeout(() => process.exit(1), 10_000).unref();
 }
-process.on("SIGTERM", () => shutdown("SIGTERM"));
-process.on("SIGINT", () => shutdown("SIGINT"));
+process.on("SIGTERM", () => void shutdown("SIGTERM"));
+process.on("SIGINT", () => void shutdown("SIGINT"));
+// A WhatsApp logout is a state, not a crash: never exit (and restart-loop) because of it.
+process.on("unhandledRejection", (err) => logger.error({ err }, "unhandled rejection"));
