@@ -138,6 +138,14 @@ export function mountApi(app: Express, s: Services, g: OwnerGuards, mcpUrl: stri
   app.post("/api/batches/:id/pause", read, (req, res) => void res.json({ ok: s.batches.pause(String(req.params.id), "owner") }));
   app.post("/api/batches/:id/cancel", read, (req, res) => void res.json({ ok: s.batches.cancel(String(req.params.id), "owner") }));
 
+  // ---- automated conversations ----
+  app.get("/api/conversations", read, (_req, res) => void res.json({ items: s.conversations.list().map((c) => ({ ...c, transcript: s.conversations.transcript(c.conversationId) })) }));
+  app.post("/api/conversations/:id/approve", fresh, async (req, res) => {
+    const ok = await s.conversations.approve(String(req.params.id), "owner");
+    res.status(ok ? 200 : 409).json({ ok });
+  });
+  app.post("/api/conversations/:id/stop", read, (req, res) => void res.json({ ok: s.conversations.end(String(req.params.id), "owner") }));
+
   // ---- settings ----
   app.get("/api/settings", read, (_req, res) => void res.json(s.settings.all()));
   app.patch("/api/settings", read, (req, res, next) => {

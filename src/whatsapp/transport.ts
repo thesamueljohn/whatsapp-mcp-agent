@@ -63,6 +63,7 @@ export interface WaTransport {
   requestPairingCode(phoneE164Digits: string): Promise<string>;
   sendText(jid: string, text: string, opts?: SendOptions): Promise<SendResult>;
   sendMedia(jid: string, media: MediaPayload, opts?: SendOptions): Promise<SendResult>;
+  setTyping?(jid: string, on: boolean): Promise<void>;
   /** Deletes all stored credentials/keys. Only valid while stopped. */
   clearSession(): Promise<void>;
   hasSession(): boolean;

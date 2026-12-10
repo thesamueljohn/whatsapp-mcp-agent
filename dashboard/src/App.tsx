@@ -9,10 +9,11 @@ import { Approvals } from "./tabs/Approvals";
 import { Settings } from "./tabs/Settings";
 import { Scheduled } from "./tabs/Scheduled";
 import { Bulk } from "./tabs/Bulk";
+import { Conversations } from "./tabs/Conversations";
 
-const TABS = ["overview", "pairing", "contacts", "media", "approvals", "scheduled", "bulk", "settings"] as const;
+const TABS = ["overview", "pairing", "contacts", "media", "approvals", "scheduled", "bulk", "chats", "settings"] as const;
 type Tab = (typeof TABS)[number];
-const LABEL: Record<Tab, string> = { overview: "Overview", pairing: "Pairing", contacts: "Contacts", media: "Media", approvals: "Approvals", scheduled: "Scheduled", bulk: "Bulk", settings: "Settings" };
+const LABEL: Record<Tab, string> = { overview: "Overview", pairing: "Pairing", contacts: "Contacts", media: "Media", approvals: "Approvals", scheduled: "Scheduled", bulk: "Bulk", chats: "Auto chats", settings: "Settings" };
 
 const fromHash = (): Tab => {
   const h = location.hash.replace(/^#\/?/, "") as Tab;
@@ -77,6 +78,7 @@ export function App() {
         {tab === "contacts" && <Contacts notify={notify} />}
         {tab === "media" && <Media notify={notify} />}
         {tab === "approvals" && <Approvals notify={notify} onChange={overview.reload} />}
+        {tab === "chats" && <Conversations notify={notify} />}
         {tab === "bulk" && <Bulk notify={notify} />}
         {tab === "scheduled" && <Scheduled notify={notify} />}
         {tab === "settings" && <Settings notify={notify} onChange={overview.reload} />}

@@ -183,6 +183,10 @@ export class BaileysTransport implements WaTransport {
     return { waMessageId: res.key.id, timestamp: Number(res.messageTimestamp ?? Date.now() / 1000) * 1000 };
   }
 
+  async setTyping(jid: string, on: boolean): Promise<void> {
+    await this.sock?.sendPresenceUpdate(on ? "composing" : "paused", jid);
+  }
+
   sendText(jid: string, text: string, opts?: SendOptions): Promise<SendResult> {
     return this.send(jid, { text }, opts);
   }

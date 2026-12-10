@@ -137,3 +137,7 @@ Ask your assistant in plain words, for example:
 - "Send *Hi {first_name}, don't forget Sunday* to Ada, Bola and Chi." You must always confirm the list under **Bulk**. Messages go out 30-90 s apart, within the hourly and daily limits; anyone who replies "stop" is skipped.
 
 WhatsApp can restrict numbers that send repetitive or unwanted messages. The limits reduce that risk but cannot remove it.
+
+### Automated chats (Claude Code)
+
+"Chat with Tolu until you find out when she arrives." Claude Code replies for you in that one chat while the session stays open. Limits: one person (no groups), 10 messages and 60 minutes by default, one reply per incoming message, and it stops as soon as you type in the chat yourself. Watch or stop it under **Auto chats**.

@@ -66,7 +66,7 @@ describe("MCP over OAuth", () => {
     const list = await rpc(t, readToken, "tools/list");
     expect(list.status).toBe(200);
     const tools = list.body.result.tools as { name: string; annotations: Record<string, boolean> }[];
-    expect(tools.map((x) => x.name).sort()).toEqual(["cancel_batch", "cancel_scheduled_message", "create_upload_session", "get_batch_status", "get_connection_status", "get_message_status", "get_recent_messages", "get_send_history", "import_media_from_url", "list_media", "list_recent_chats", "list_scheduled_messages", "prepare_bulk_message", "prepare_message", "schedule_message", "search_chats", "search_contacts", "search_messages", "send_approved_message"]);
+    expect(tools.map((x) => x.name).sort()).toEqual(["cancel_batch", "cancel_scheduled_message", "create_upload_session", "end_conversation", "get_batch_status", "get_connection_status", "get_message_status", "get_recent_messages", "get_send_history", "import_media_from_url", "list_media", "list_recent_chats", "list_scheduled_messages", "prepare_bulk_message", "prepare_message", "reply_in_conversation", "schedule_message", "search_chats", "search_contacts", "search_messages", "send_approved_message", "start_conversation", "wait_for_reply"]);
     const byName = Object.fromEntries(tools.map((x) => [x.name, x.annotations]));
     for (const n of ["get_connection_status", "search_contacts", "search_chats", "list_recent_chats", "get_recent_messages", "search_messages", "get_message_status", "get_send_history", "list_media"]) expect(byName[n]?.readOnlyHint, n).toBe(true);
     for (const n of ["create_upload_session", "import_media_from_url"]) expect(byName[n]?.readOnlyHint, n).toBe(false);

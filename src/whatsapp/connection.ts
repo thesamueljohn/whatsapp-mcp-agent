@@ -171,6 +171,11 @@ export class ConnectionManager extends EventEmitter {
     return this.transport.sendText(jid, text, opts);
   }
 
+  /** Best effort: shows or clears the "typing..." indicator. */
+  async setTyping(jid: string, on: boolean): Promise<void> {
+    if (this.state === "CONNECTED") await this.transport.setTyping?.(jid, on).catch(() => undefined);
+  }
+
   async sendMedia(jid: string, media: MediaPayload, opts?: SendOptions): Promise<SendResult> {
     this.requireConnected();
     return this.transport.sendMedia(jid, media, opts);

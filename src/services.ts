@@ -18,6 +18,7 @@ import { createSqliteAuthState } from "./whatsapp/auth-store.js";
 import { ffmpegVoiceConverter } from "./media/voice.js";
 import { Scheduler } from "./jobs/scheduler.js";
 import { BatchService } from "./batches/service.js";
+import { ConversationService } from "./conversations/service.js";
 import { BaileysTransport } from "./whatsapp/baileys-transport.js";
 import { ConnectionManager } from "./whatsapp/connection.js";
 import { ContactsDirectory } from "./whatsapp/contacts.js";
@@ -42,6 +43,7 @@ export interface Services {
   messaging: MessagingService;
   scheduler: Scheduler;
   batches: BatchService;
+  conversations: ConversationService;
   owner: OwnerAuth;
   provider: Provider;
   verifier: OAuthTokenVerifier;
@@ -73,17 +75,19 @@ export function createServices(env: Env, logger: Logger, overrides: { db?: Db; t
   const messaging = new MessagingService({ db, audit, settings, directory, connection, media, toVoiceNote, publicBaseUrl: env.PUBLIC_BASE_URL });
   const scheduler = new Scheduler({ db, audit, settings, messaging, mediaStore, connection });
   const batches = new BatchService({ db, audit, settings, directory, messaging, mediaStore, connection, publicBaseUrl: env.PUBLIC_BASE_URL });
+  const conversations = new ConversationService({ db, audit, settings, directory, messaging, connection, cipher });
   bindEvents(connection, {
     directory, history, settings, logger,
     onAck: (e) => messaging.handleAck(e),
     onMessages: (m) => {
       messaging.reconcile(m);
       batches.handleIncoming(m);
+      conversations.handleIncoming(m);
     },
   });
   const mcpUrl = `${env.PUBLIC_BASE_URL}/mcp`;
   const owner = new OwnerAuth(db, cipher, audit, { publicBaseUrl: env.PUBLIC_BASE_URL, setupToken: env.OWNER_SETUP_TOKEN, masterKeyB64: env.DATA_ENCRYPTION_KEY });
   const provider = createOidcProvider({ issuer: env.PUBLIC_BASE_URL, mcpUrl, cimdAllowedHosts: env.CIMD_ALLOWED_HOSTS, masterKeyB64: env.DATA_ENCRYPTION_KEY, db, cipher });
   const verifier = createTokenVerifier(provider, mcpUrl);
-  return { env, db, cipher, settings, audit, directory, history, transport, connection, media, mediaStore, uploads, messaging, scheduler, batches, owner, provider, verifier, mcpUrl };
+  return { env, db, cipher, settings, audit, directory, history, transport, connection, media, mediaStore, uploads, messaging, scheduler, batches, conversations, owner, provider, verifier, mcpUrl };
 }
