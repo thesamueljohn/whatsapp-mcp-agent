@@ -19,6 +19,10 @@ const schema = z.object({
     .default("claude.ai,claude.com")
     .transform((v) => v.split(",").map((h) => h.trim().toLowerCase()).filter(Boolean)),
   FFMPEG_PATH: z.string().min(1).default("ffmpeg"),
+  /** Local voice-note transcription (whisper.cpp). Off unless the program and model file exist. */
+  WHISPER_PATH: z.string().min(1).default("whisper-cli"),
+  WHISPER_MODEL: z.string().optional(),
+  WHISPER_LANGUAGE: z.string().regex(/^([a-z]{2}|auto)$/).default("en"),
   MAX_UPLOAD_MB: z.coerce.number().min(1).max(64).default(16),
   /** Local UI development only: replaces WhatsApp with a fake transport. Refused in production. */
   DEV_MOCK_WHATSAPP: z.enum(["0", "1"]).default("0"),

@@ -23,6 +23,8 @@ export interface IncomingMessage {
   ts: number; // ms epoch
   type: string;
   text?: string;
+  /** Present on live voice notes/audio and images. Nothing is downloaded unless `load` is called. */
+  media?: { kind: "audio" | "image"; size: number; load: () => Promise<Buffer> };
 }
 
 export type CloseReason = "logged_out" | "restart_required" | "replaced" | "connection_lost" | "other";

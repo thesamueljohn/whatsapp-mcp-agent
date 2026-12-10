@@ -4,7 +4,7 @@ import { makeTestApp } from "./helpers.js";
 
 const TOLU = "2348000000001@s.whatsapp.net";
 
-async function setup(requireApproval = false) {
+async function setup(requireApproval = false, transcribe?: (audio: Buffer) => Promise<string>) {
   const t = makeTestApp();
   const s = t.services;
   s.settings.set("requireApproval", requireApproval);
@@ -14,7 +14,7 @@ async function setup(requireApproval = false) {
   t.transport.emit({ type: "open" });
   let now = Date.now();
   const chats = new ConversationService({
-    db: s.db, audit: s.audit, settings: s.settings, directory: s.directory, messaging: s.messaging, connection: s.connection, cipher: s.cipher,
+    db: s.db, audit: s.audit, settings: s.settings, directory: s.directory, messaging: s.messaging, connection: s.connection, cipher: s.cipher, transcribe,
     now: () => now,
     sleep: async (ms) => void (now += ms),
   });
@@ -24,7 +24,9 @@ async function setup(requireApproval = false) {
     const r = await chats.start({ recipient: "Tolu", goal: "when she arrives", openingMessage: "When are you coming?", ...extra }, "test");
     return r.status === "started" ? r.conversation.conversationId : "";
   };
-  return { t, s, chats, incoming, start, advance: (ms: number) => (now += ms), sent: () => t.transport.sent.map((m) => m.text) };
+  const media = (kind: "audio" | "image", data: Buffer, text?: string) =>
+    chats.handleIncoming([{ id: `m${++n}`, chatJid: TOLU, fromMe: false, ts: now, type: `${kind}Message`, text, media: { kind, size: data.length, load: async () => data } }]);
+  return { t, s, chats, incoming, media, start, advance: (ms: number) => (now += ms), sent: () => t.transport.sent.map((m) => m.text) };
 }
 
 describe("automated conversations", () => {
@@ -86,6 +88,31 @@ describe("automated conversations", () => {
     c.s.settings.set("sendingDisabled", true);
     expect(await c.chats.reply(id3, "yo")).toMatchObject({ status: "not_sent" });
     expect(c.sent()).toHaveLength(1);
+  });
+
+  it("hands over voice notes as transcripts and pictures as attachments", async () => {
+    let finish!: (text: string) => void;
+    const a = await setup(false, () => new Promise<string>((r) => (finish = r)));
+    const id = await a.start();
+    a.media("audio", Buffer.from("OggS-voice"));
+    // Not handed over while the transcript is still being made.
+    expect(await a.chats.wait(id, 10_000)).toMatchObject({ status: "no_reply_yet" });
+    expect(await a.chats.reply(id, "hm?")).toMatchObject({ status: "not_sent" });
+    finish("Matric is on Saturday");
+    expect(await a.chats.wait(id, 20_000)).toMatchObject({ status: "new_messages", messages: [{ text: expect.stringContaining("Matric is on Saturday") }] });
+
+    const png = Buffer.concat([Buffer.from([0x89]), Buffer.from("PNG....")]);
+    a.media("image", png, "see the list");
+    const r = await a.chats.wait(id, 20_000);
+    expect(r).toMatchObject({ status: "new_messages", messages: [{ text: "[image] see the list", image: { mime: "image/png", data: png.toString("base64") } }] });
+    expect(JSON.stringify(a.chats.transcript(id))).not.toContain(png.toString("base64"));
+  });
+
+  it("says so when a voice note cannot be transcribed", async () => {
+    const a = await setup();
+    const id = await a.start();
+    a.media("audio", Buffer.from("OggS-voice"));
+    expect(await a.chats.wait(id, 20_000)).toMatchObject({ messages: [{ text: expect.stringContaining("could not be read here") }] });
   });
 
   it("refuses groups and strangers, and needs approval when the owner requires it", async () => {

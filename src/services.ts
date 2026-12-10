@@ -16,6 +16,7 @@ import type { MediaResolver } from "./media/types.js";
 import { Cipher } from "./security/crypto.js";
 import { createSqliteAuthState } from "./whatsapp/auth-store.js";
 import { ffmpegVoiceConverter } from "./media/voice.js";
+import { whisperTranscriber } from "./media/transcribe.js";
 import { Scheduler } from "./jobs/scheduler.js";
 import { BatchService } from "./batches/service.js";
 import { ConversationService } from "./conversations/service.js";
@@ -75,7 +76,11 @@ export function createServices(env: Env, logger: Logger, overrides: { db?: Db; t
   const messaging = new MessagingService({ db, audit, settings, directory, connection, media, toVoiceNote, publicBaseUrl: env.PUBLIC_BASE_URL });
   const scheduler = new Scheduler({ db, audit, settings, messaging, mediaStore, connection });
   const batches = new BatchService({ db, audit, settings, directory, messaging, mediaStore, connection, publicBaseUrl: env.PUBLIC_BASE_URL });
-  const conversations = new ConversationService({ db, audit, settings, directory, messaging, connection, cipher });
+  const transcribe = whisperTranscriber({
+    ffmpeg: env.FFMPEG_PATH, whisper: env.WHISPER_PATH, model: env.WHISPER_MODEL || join(env.DATA_DIR, "whisper", "ggml-base.bin"), language: env.WHISPER_LANGUAGE, workDir: env.DATA_DIR,
+  });
+  logger.info({ voiceTranscription: transcribe !== undefined }, "voice note transcription");
+  const conversations = new ConversationService({ db, audit, settings, directory, messaging, connection, cipher, transcribe });
   bindEvents(connection, {
     directory, history, settings, logger,
     onAck: (e) => messaging.handleAck(e),

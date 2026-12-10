@@ -141,3 +141,7 @@ WhatsApp can restrict numbers that send repetitive or unwanted messages. The lim
 ### Automated chats (Claude Code)
 
 "Chat with Tolu until you find out when she arrives." Claude Code replies for you in that one chat while the session stays open. Limits: one person (no groups), 10 messages and 60 minutes by default, one reply per incoming message, and it stops as soon as you type in the chat yourself. Watch or stop it under **Auto chats**.
+
+In these chats, pictures are handed to Claude to look at, and voice notes are transcribed on your own computer. View-once media is never downloaded. Transcripts can be wrong, especially with mixed languages or noise.
+
+Voice-note transcription needs `ffmpeg`, [whisper.cpp](https://github.com/ggml-org/whisper.cpp/releases) and a model file such as `ggml-base.bin`. Put the model at `data/whisper/ggml-base.bin` and point `WHISPER_PATH` at `whisper-cli`. Optional: `WHISPER_MODEL` (another model file), `WHISPER_LANGUAGE` (default `en`, or `auto`).

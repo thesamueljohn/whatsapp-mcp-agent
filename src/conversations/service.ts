@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { MessagingService } from "../approvals/messaging.js";
 import type { AuditLog } from "../database/audit.js";
 import type { Db } from "../database/db.js";
+import type { Transcriber } from "../media/transcribe.js";
 import type { SettingsRepo } from "../database/settings.js";
 import type { Cipher } from "../security/crypto.js";
 import type { ConnectionManager } from "../whatsapp/connection.js";
@@ -28,7 +29,7 @@ export interface ConversationView {
   expiresAt: number;
 }
 
-export interface Line { from: "them" | "me"; text: string; at: number }
+export interface Line { from: "them" | "me"; text: string; at: number; image?: { data: string; mime: string } }
 
 export type StartResult =
   | { status: "started"; conversation: ConversationView }
@@ -51,6 +52,8 @@ export interface ConversationDeps {
   messaging: MessagingService;
   connection: ConnectionManager;
   cipher: Cipher;
+  /** Absent when no local speech model is installed. */
+  transcribe?: Transcriber;
   now?: () => number;
   /** Injected by tests; production waits like a person typing. */
   sleep?: (ms: number) => Promise<void>;
@@ -60,6 +63,15 @@ const SETTLE_MS = 6_000; // let a burst of messages finish before answering
 const POLL_MS = 1_000;
 const MAX_ACTIVE = 5;
 const ECHO_WINDOW_MS = 2 * 60_000;
+const MAX_BYTES = { audio: 16 * 1_048_576, image: 5 * 1_048_576 };
+const MAX_HELD_IMAGES = 10;
+
+const imageMime = (b: Buffer): string | undefined => {
+  if (b.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) return "image/jpeg";
+  if (b.subarray(0, 4).toString("latin1") === "\x89PNG") return "image/png";
+  if (b.subarray(0, 4).toString("latin1") === "RIFF" && b.subarray(8, 12).toString("latin1") === "WEBP") return "image/webp";
+  return undefined;
+};
 
 /**
  * Goal-driven back-and-forth with ONE person, driven by an MCP client (the server has no language model).
@@ -67,6 +79,11 @@ const ECHO_WINDOW_MS = 2 * 60_000;
  * stop when the owner types in the chat themselves.
  */
 export class ConversationService {
+  /** Voice notes/images still being fetched, per conversation: replies wait for them. */
+  private readonly pending = new Map<string, number>();
+  /** Received pictures, in memory only, until the assistant reads them. */
+  private readonly images = new Map<string, NonNullable<Line["image"]>>();
+
   constructor(private readonly d: ConversationDeps) {}
 
   private now() {
@@ -146,10 +163,15 @@ export class ConversationService {
         .prepare("SELECT seq, from_me, body_enc, wa_id, ts FROM conversation_messages WHERE conversation_id = ? AND seq > ? AND from_me = 0 ORDER BY seq")
         .all(id, r.seen_seq) as { seq: number; from_me: number; body_enc: string; wa_id: string; ts: number }[];
       const last = unseen.at(-1);
-      const settled = last !== undefined && (this.now() - last.ts >= SETTLE_MS || this.now() >= deadline);
+      const settled = last !== undefined && !this.pending.get(id) && (this.now() - last.ts >= SETTLE_MS || this.now() >= deadline);
       if (r.status === "ENDED" || settled) {
         if (last) this.d.db.prepare("UPDATE conversations SET seen_seq = ? WHERE id = ?").run(last.seq, id);
-        const messages = unseen.map((m) => this.line(id, m));
+        const messages = unseen.map((m) => {
+          const key = `${id}:${m.wa_id}`;
+          const image = this.images.get(key);
+          this.images.delete(key);
+          return image ? { ...this.line(id, m), image } : this.line(id, m);
+        });
         return r.status === "ENDED" ? { status: "ended", reason: r.end_reason ?? "ended", messages } : { status: "new_messages", messages, turnsLeft: r.max_turns - r.turns };
       }
       if (this.now() >= deadline) return { status: "no_reply_yet", turnsLeft: r.max_turns - r.turns };
@@ -221,8 +243,42 @@ export class ConversationService {
         if (!this.isOurs(r, m)) this.finish(r.id, "you replied yourself");
         continue;
       }
-      this.store(r.id, m.id, false, m.text ?? `[${m.type.replace(/Message$/, "")} - not text]`, this.now());
+      if (m.media) this.receiveMedia(r.id, m, m.media);
+      else this.store(r.id, m.id, false, m.text ?? `[${m.type.replace(/Message$/, "")} - not text]`, this.now());
     }
+  }
+
+  /** Stores a placeholder at once, then fills in the transcript or picture when it is ready. */
+  private receiveMedia(id: string, m: IncomingMessage, media: NonNullable<IncomingMessage["media"]>): void {
+    const isAudio = media.kind === "audio";
+    const label = isAudio ? "[voice note]" : `[image]${m.text ? ` ${m.text}` : ""}`;
+    const failed = `${label} (could not be read here - ask the user to check the phone)`;
+    if (!this.store(id, m.id, false, failed, this.now())) return;
+    if ((isAudio && !this.d.transcribe) || media.size > MAX_BYTES[media.kind]) return;
+
+    this.pending.set(id, (this.pending.get(id) ?? 0) + 1);
+    void (async () => {
+      const data = await media.load();
+      if (data.length > MAX_BYTES[media.kind]) return;
+      if (isAudio) {
+        const text = await this.d.transcribe!(data);
+        if (text) this.rewrite(id, m.id, `[voice note, auto-transcribed, may contain mistakes] ${text}`);
+        return;
+      }
+      const mime = imageMime(data);
+      if (!mime) return;
+      this.images.set(`${id}:${m.id}`, { data: data.toString("base64"), mime });
+      if (this.images.size > MAX_HELD_IMAGES) this.images.delete(this.images.keys().next().value!);
+      this.rewrite(id, m.id, label);
+    })()
+      .catch(() => this.d.audit.record("system", "conversation.media_failed", id, { kind: media.kind }))
+      .finally(() => this.pending.set(id, this.pending.get(id)! - 1));
+  }
+
+  private rewrite(id: string, waId: string, text: string): void {
+    this.d.db
+      .prepare("UPDATE conversation_messages SET body_enc = ? WHERE conversation_id = ? AND wa_id = ?")
+      .run(this.d.cipher.encrypt(text.slice(0, 4096), `conversation:${id}:${waId}`), id, waId);
   }
 
   purge(olderThan: number): void {
@@ -258,10 +314,11 @@ export class ConversationService {
     return "error" in res ? res.error : "reason" in res ? res.reason : res.status;
   }
 
-  private store(id: string, waId: string, fromMe: boolean, text: string, ts: number): void {
-    this.d.db
+  /** False when this message was already recorded. */
+  private store(id: string, waId: string, fromMe: boolean, text: string, ts: number): boolean {
+    return this.d.db
       .prepare("INSERT OR IGNORE INTO conversation_messages (conversation_id, wa_id, from_me, body_enc, ts) VALUES (?, ?, ?, ?, ?)")
-      .run(id, waId, fromMe ? 1 : 0, this.d.cipher.encrypt(text.slice(0, 4096), `conversation:${id}:${waId}`), ts);
+      .run(id, waId, fromMe ? 1 : 0, this.d.cipher.encrypt(text.slice(0, 4096), `conversation:${id}:${waId}`), ts).changes === 1;
   }
 
   private line(id: string, m: { from_me: number; body_enc: string; wa_id: string; ts: number }): Line {

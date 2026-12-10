@@ -2,6 +2,9 @@ import makeWASocket, {
   ALL_WA_PATCH_NAMES,
   Browsers,
   DisconnectReason,
+  downloadMediaMessage,
+  getContentType,
+  normalizeMessageContent,
   makeCacheableSignalKeyStore,
   proto,
   type WAMessage,
@@ -25,11 +28,21 @@ function toIncoming(m: WAMessage): IncomingMessage | null {
   const id = m.key.id;
   const chatJid = m.key.remoteJid;
   if (!id || !chatJid || chatJid === "status@broadcast") return null;
-  const msg = m.message;
+  // Unwraps disappearing-message and similar envelopes.
+  const msg = normalizeMessageContent(m.message);
   const text = msg?.conversation ?? msg?.extendedTextMessage?.text ?? msg?.imageMessage?.caption ?? msg?.documentMessage?.caption ?? undefined;
-  const type = msg ? (Object.keys(msg)[0] ?? "unknown") : "unknown";
+  const type = (msg && getContentType(msg)) ?? "unknown";
   const ts = Number(m.messageTimestamp ?? 0) * 1000;
   return { id, chatJid, fromMe: !!m.key.fromMe, senderJid: m.key.participant ?? undefined, ts, type, text: text ?? undefined };
+}
+
+/** View-once media is deliberately left alone: the sender meant it to be seen only on the phone. */
+function incomingMedia(m: WAMessage, download: () => Promise<Buffer>): IncomingMessage["media"] {
+  const msg = normalizeMessageContent(m.message);
+  const kind = msg?.audioMessage ? ("audio" as const) : msg?.imageMessage ? ("image" as const) : undefined;
+  const part = msg?.audioMessage ?? msg?.imageMessage;
+  if (!kind || !part || part.viewOnce || m.message?.viewOnceMessage || m.message?.viewOnceMessageV2 || m.message?.viewOnceMessageV2Extension) return undefined;
+  return { kind, size: Number(part.fileLength ?? 0), load: download };
 }
 
 function mapClose(code: number | undefined): CloseReason {
@@ -142,7 +155,12 @@ export class BaileysTransport implements WaTransport {
       if (msgs.length) listener({ type: "messages", messages: msgs, history: true });
     });
     sock.ev.on("messages.upsert", ({ messages }) => {
-      const msgs = messages.map(toIncoming).filter((m): m is IncomingMessage => m !== null);
+      const msgs = messages.flatMap((raw) => {
+        const m = toIncoming(raw);
+        if (!m) return [];
+        const media = incomingMedia(raw, () => downloadMediaMessage(raw, "buffer", {}, { logger: log, reuploadRequest: sock.updateMediaMessage }));
+        return [{ ...m, media }];
+      });
       if (msgs.length) listener({ type: "messages", messages: msgs, history: false });
     });
     sock.ev.on("messages.update", (updates) => {
