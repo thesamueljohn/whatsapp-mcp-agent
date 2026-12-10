@@ -17,6 +17,7 @@ import type { MediaResolver } from "./media/types.js";
 import { Cipher } from "./security/crypto.js";
 import { createSqliteAuthState } from "./whatsapp/auth-store.js";
 import { ffmpegVoiceConverter } from "./media/voice.js";
+import { AssistantService } from "./assistant/followups.js";
 import { InboxService } from "./assistant/inbox.js";
 import { Outbox } from "./media/outbox.js";
 import { whisperTranscriber } from "./media/transcribe.js";
@@ -46,6 +47,7 @@ export interface Services {
   uploads: UploadSessions;
   outbox: Outbox;
   inbox: InboxService;
+  assistant: AssistantService;
   messaging: MessagingService;
   scheduler: Scheduler;
   batches: BatchService;
@@ -81,6 +83,7 @@ export function createServices(env: Env, logger: Logger, overrides: { db?: Db; t
   const toVoiceNote = ffmpegVoiceConverter(env.FFMPEG_PATH, env.DATA_DIR);
   const messaging = new MessagingService({ db, audit, settings, directory, connection, media, toVoiceNote, publicBaseUrl: env.PUBLIC_BASE_URL });
   const scheduler = new Scheduler({ db, audit, settings, messaging, mediaStore, connection });
+  const assistant = new AssistantService({ db, cipher, audit, directory, messaging, scheduler });
   const batches = new BatchService({ db, audit, settings, directory, messaging, mediaStore, connection, publicBaseUrl: env.PUBLIC_BASE_URL });
   const transcribe = whisperTranscriber({
     ffmpeg: env.FFMPEG_PATH, whisper: env.WHISPER_PATH, model: env.WHISPER_MODEL || join(env.DATA_DIR, "whisper", "ggml-base.bin"), language: env.WHISPER_LANGUAGE, workDir: env.DATA_DIR,
@@ -102,5 +105,5 @@ export function createServices(env: Env, logger: Logger, overrides: { db?: Db; t
   const owner = new OwnerAuth(db, cipher, audit, { publicBaseUrl: env.PUBLIC_BASE_URL, setupToken: env.OWNER_SETUP_TOKEN, masterKeyB64: env.DATA_ENCRYPTION_KEY });
   const provider = createOidcProvider({ issuer: env.PUBLIC_BASE_URL, mcpUrl, cimdAllowedHosts: env.CIMD_ALLOWED_HOSTS, masterKeyB64: env.DATA_ENCRYPTION_KEY, db, cipher });
   const verifier = createTokenVerifier(provider, mcpUrl);
-  return { env, db, cipher, settings, audit, directory, history, transport, connection, media, mediaStore, uploads, outbox, inbox, messaging, scheduler, batches, conversations, owner, provider, verifier, mcpUrl };
+  return { env, db, cipher, settings, audit, directory, history, transport, connection, media, mediaStore, uploads, outbox, inbox, assistant, messaging, scheduler, batches, conversations, owner, provider, verifier, mcpUrl };
 }

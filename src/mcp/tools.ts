@@ -395,6 +395,79 @@ ${b.recipients.map((x) => `- ${x.name}`).join("\n")}`,
     }),
   );
 
+  const person = { recipient: z.string().max(100).optional(), recipient_jid: z.string().max(100).optional() };
+  const problem = (r: { status: string; candidates?: unknown; error?: string }) =>
+    result({ ...r }, r.status === "ambiguous" ? "Several recipients match. Ask the user which one." : (r.error ?? "No matching contact."), r.status !== "ambiguous");
+
+  server.registerTool(
+    "save_reply_drafts",
+    {
+      title: "Save drafted replies for review",
+      description: "Saves replies you drafted so the owner can edit, send or discard them in the dashboard's Drafts tab. Never sends anything. One draft per chat; a new one replaces the old.",
+      inputSchema: z.object({ drafts: z.array(z.object({ ...person, text: z.string().min(1).max(4000) })).min(1).max(20) }),
+      outputSchema: out({ results: z.array(z.looseObject({ status: z.string() })), review_url: z.string() }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    guarded<{ drafts: { recipient?: string; recipient_jid?: string; text: string }[] }>("whatsapp:send", ({ drafts }) =>
+      result({
+        results: drafts.map((d) => services.assistant.saveDraft({ recipient: d.recipient, recipientJid: d.recipient_jid, text: d.text })),
+        review_url: `${services.env.PUBLIC_BASE_URL}/#drafts`,
+      }),
+    ),
+  );
+
+  server.registerTool(
+    "list_reply_drafts",
+    {
+      title: "List drafted replies",
+      description: "Drafted replies not yet sent or discarded. theyWroteSince means the draft may be out of date. To send one the user approves, use prepare_message and send_approved_message.",
+      inputSchema: z.object({}),
+      outputSchema: out({ drafts: z.array(z.looseObject({ id: z.string() })) }),
+      annotations: READ,
+    },
+    guarded<object>("whatsapp:read", () => result({ drafts: services.assistant.drafts() })),
+  );
+
+  server.registerTool(
+    "follow_up",
+    {
+      title: "Follow up if they don't reply",
+      description:
+        "Tracks whether one person replies by a time. With nudge_text, that message is sent to them at that time only if they have not written (it follows the same approval rules as any scheduled message; use only text the user approved). Without it, the follow-up just shows as due. by must be ISO 8601 with offset, e.g. 2026-12-11T17:00:00+01:00. The owner is not notified automatically: check with list_follow_ups.",
+      inputSchema: z.object({ ...person, note: z.string().min(1).max(300), by: z.string().datetime({ offset: true }), nudge_text: z.string().max(1000).optional() }),
+      outputSchema: out({ status: z.string() }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    guarded<{ recipient?: string; recipient_jid?: string; note: string; by: string; nudge_text?: string }>("whatsapp:send", (a) => {
+      const r = services.assistant.followUp({ recipient: a.recipient, recipientJid: a.recipient_jid, note: a.note, dueAt: Date.parse(a.by), nudge: a.nudge_text }, actor);
+      return r.status === "created" ? result({ ...r }) : problem(r);
+    }),
+  );
+
+  server.registerTool(
+    "list_follow_ups",
+    {
+      title: "List follow-ups",
+      description: "Follow-ups with their state: due (no reply by the time), replied, or waiting.",
+      inputSchema: z.object({}),
+      outputSchema: out({ follow_ups: z.array(z.looseObject({ id: z.string() })) }),
+      annotations: READ,
+    },
+    guarded<object>("whatsapp:read", () => result({ follow_ups: services.assistant.followUps() })),
+  );
+
+  server.registerTool(
+    "close_follow_up",
+    {
+      title: "Close a follow-up",
+      description: "Removes a follow-up and cancels its nudge if not yet sent.",
+      inputSchema: z.object({ id: z.string().uuid() }),
+      outputSchema: out({ closed: z.boolean() }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    guarded<{ id: string }>("whatsapp:send", ({ id }) => result({ closed: services.assistant.closeFollowUp(id, actor) })),
+  );
+
   server.registerTool(
     "get_message_status",
     {

@@ -54,6 +54,15 @@ export class ContactsDirectory {
     return (this.db.prepare("SELECT jid FROM contacts WHERE lid = ?").get(jid) as { jid: string } | undefined)?.jid ?? jid;
   }
 
+  noteIncoming(jid: string, ts: number): void {
+    this.db.prepare("INSERT INTO last_incoming (jid, ts) VALUES (?, ?) ON CONFLICT(jid) DO UPDATE SET ts = MAX(ts, excluded.ts)").run(jid, ts);
+  }
+
+  /** When this chat last wrote to the owner (0 if not seen). */
+  lastIncoming(jid: string): number {
+    return (this.db.prepare("SELECT ts FROM last_incoming WHERE jid = ?").get(jid) as { ts: number } | undefined)?.ts ?? 0;
+  }
+
   /** Best display name for a chat id. */
   nameFor(jid: string): string {
     return this.candidateFor(jid, "name")?.name ?? jid;

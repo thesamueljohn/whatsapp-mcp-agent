@@ -14,7 +14,7 @@ type Status = "PENDING_APPROVAL" | "SCHEDULED" | "RUNNING" | "DONE" | "CANCELLED
 interface Row {
   id: string; recipient_jid: string; recipient_name: string; message_type: string; text: string | null; caption: string | null;
   attachment_ids: string; attachment_hashes: string; send_as: SendAs; first_run_at: number; run_at: number; recurrence: Recurrence;
-  status: Status; content_hash: string; created_by: string; approved_by: string | null; last_run_at: number | null; last_result: string | null; created_at: number;
+  status: Status; content_hash: string; unless_reply_since: number | null; created_by: string; approved_by: string | null; last_run_at: number | null; last_result: string | null; created_at: number;
 }
 
 export interface ScheduleView {
@@ -57,7 +57,7 @@ export class Scheduler {
     return this.d.now?.() ?? Date.now();
   }
 
-  create(input: Omit<PrepareInput, "quotedMessageId"> & { sendAt: number; repeat?: Recurrence }, actor: string):
+  create(input: Omit<PrepareInput, "quotedMessageId"> & { sendAt: number; repeat?: Recurrence; unlessReplySince?: number }, actor: string):
     | { status: "scheduled"; schedule: ScheduleView }
     | ComposeError {
     const now = this.now();
@@ -73,14 +73,14 @@ export class Scheduler {
       send_as: c.sendAs, first_run_at: input.sendAt, recurrence: input.repeat ?? "none",
     };
     const row: Row = {
-      ...base, id: randomUUID(), recipient_name: c.name, attachment_ids: JSON.stringify(c.attachmentIds), run_at: input.sendAt,
+      ...base, unless_reply_since: input.unlessReplySince ?? null, id: randomUUID(), recipient_name: c.name, attachment_ids: JSON.stringify(c.attachmentIds), run_at: input.sendAt,
       status: needsApproval ? "PENDING_APPROVAL" : "SCHEDULED", content_hash: hashOf(base), created_by: actor,
       approved_by: needsApproval ? null : "auto-approval (owner disabled per-message approval)", last_run_at: null, last_result: null, created_at: now,
     };
     this.d.db
       .prepare(
-        `INSERT INTO scheduled_sends (id, recipient_jid, recipient_name, message_type, text, caption, attachment_ids, attachment_hashes, send_as, first_run_at, run_at, recurrence, status, content_hash, created_by, approved_by, created_at)
-         VALUES (@id, @recipient_jid, @recipient_name, @message_type, @text, @caption, @attachment_ids, @attachment_hashes, @send_as, @first_run_at, @run_at, @recurrence, @status, @content_hash, @created_by, @approved_by, @created_at)`,
+        `INSERT INTO scheduled_sends (id, recipient_jid, recipient_name, message_type, text, caption, attachment_ids, attachment_hashes, send_as, first_run_at, run_at, recurrence, status, content_hash, unless_reply_since, created_by, approved_by, created_at)
+         VALUES (@id, @recipient_jid, @recipient_name, @message_type, @text, @caption, @attachment_ids, @attachment_hashes, @send_as, @first_run_at, @run_at, @recurrence, @status, @content_hash, @unless_reply_since, @created_by, @approved_by, @created_at)`,
       )
       .run(row);
     this.keepMedia(row);
@@ -136,6 +136,10 @@ export class Scheduler {
   }
 
   private async run(r: Row): Promise<void> {
+    if (r.unless_reply_since !== null) {
+      const last = (this.d.db.prepare("SELECT ts FROM last_incoming WHERE jid = ?").get(r.recipient_jid) as { ts: number } | undefined)?.ts ?? 0;
+      if (last > r.unless_reply_since) return this.finish(r, "CANCELLED", "not sent: they replied");
+    }
     if (this.now() - r.run_at > GRACE_MS) {
       return this.finish(r, "MISSED", r.status === "PENDING_APPROVAL" ? "not approved in time" : "missed: this computer or WhatsApp was unavailable");
     }

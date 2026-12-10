@@ -146,6 +146,17 @@ export function mountApi(app: Express, s: Services, g: OwnerGuards, mcpUrl: stri
   });
   app.post("/api/conversations/:id/stop", read, (req, res) => void res.json({ ok: s.conversations.end(String(req.params.id), "owner") }));
 
+  // ---- drafted replies and follow-ups ----
+  app.get("/api/assistant", read, (_req, res) => void res.json({ drafts: s.assistant.drafts(), followUps: s.assistant.followUps() }));
+  app.post("/api/reply-drafts/:id/send", read, async (req, res) => {
+    const text = (req.body as { text?: unknown } | undefined)?.text;
+    if (typeof text !== "string" || !text.trim() || text.length > 4000) return void res.status(400).json({ error: "Write a message first" });
+    const r = await s.assistant.sendDraft(String(req.params.id), text);
+    res.status(r.ok ? 200 : 409).json(r.ok ? r : { error: r.reason });
+  });
+  app.post("/api/reply-drafts/:id/discard", read, (req, res) => void res.json({ ok: s.assistant.discardDraft(String(req.params.id)) }));
+  app.post("/api/follow-ups/:id/close", read, (req, res) => void res.json({ ok: s.assistant.closeFollowUp(String(req.params.id), "owner") }));
+
   // ---- settings ----
   app.get("/api/settings", read, (_req, res) => void res.json(s.settings.all()));
   app.patch("/api/settings", read, (req, res, next) => {
