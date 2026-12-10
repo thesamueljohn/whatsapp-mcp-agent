@@ -54,6 +54,11 @@ export class ContactsDirectory {
     return (this.db.prepare("SELECT jid FROM contacts WHERE lid = ?").get(jid) as { jid: string } | undefined)?.jid ?? jid;
   }
 
+  /** Best display name for a chat id. */
+  nameFor(jid: string): string {
+    return this.candidateFor(jid, "name")?.name ?? jid;
+  }
+
   /** True once at least one address-book (saved) contact name has been received. */
   hasSavedNames(): boolean {
     return this.db.prepare("SELECT 1 FROM contacts WHERE display_name IS NOT NULL AND is_group = 0 LIMIT 1").get() !== undefined;

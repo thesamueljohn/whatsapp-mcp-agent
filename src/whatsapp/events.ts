@@ -32,7 +32,7 @@ export function bindEvents(manager: ConnectionManager, sinks: EventSinks): void 
           break;
         case "messages":
           for (const m of e.messages) sinks.directory.touchChat(m.chatJid, m.ts);
-          if (sinks.settings.get("historySyncEnabled")) sinks.history.insert(e.messages);
+          if (sinks.settings.get("historySyncEnabled")) sinks.history.insert(e.messages.map((m) => ({ ...m, chatJid: sinks.directory.canonicalJid(m.chatJid) })));
           if (!e.history) sinks.onMessages?.(e.messages);
           break;
         case "ack":

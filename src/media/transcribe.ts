@@ -1,4 +1,5 @@
 import { execFile, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -32,9 +33,17 @@ export function whisperTranscriber(o: { ffmpeg: string; whisper: string; model: 
 
   // One at a time: a small machine cannot run several models at once.
   let queue: Promise<unknown> = Promise.resolve();
+  // The inbox and an auto chat both ask about the same note; do the work once.
+  const recent = new Map<string, Promise<string>>();
   return (audio) => {
+    const key = createHash("sha256").update(audio).digest("hex");
+    const known = recent.get(key);
+    if (known) return known;
     const next = queue.then(() => transcribe(audio));
     queue = next.catch(() => undefined);
+    recent.set(key, next);
+    void next.catch(() => recent.delete(key));
+    if (recent.size > 20) recent.delete(recent.keys().next().value!);
     return next;
   };
 }

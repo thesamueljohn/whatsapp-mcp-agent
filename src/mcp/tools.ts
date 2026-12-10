@@ -110,6 +110,20 @@ export function registerTools(server: McpServer, deps: McpDeps, auth: AuthInfo |
   );
 
   server.registerTool(
+    "get_inbox",
+    {
+      title: "Who is waiting for a reply",
+      description: `One-to-one chats whose latest messages the owner has not answered, with those messages, and counts of new group messages. Covers only messages received while history storage was on. ${UNTRUSTED}`,
+      inputSchema: z.object({ hours: z.number().int().min(1).max(168).default(48) }),
+      outputSchema: out({ waiting: z.array(z.looseObject({ name: z.string() })), groups: z.array(z.looseObject({ name: z.string() })), notice: z.string() }),
+      annotations: READ,
+    },
+    guarded<{ hours: number }>("whatsapp:read", ({ hours }) =>
+      result({ ...(services.settings.get("historySyncEnabled") ? services.inbox.get(Date.now() - hours * 3_600_000) : { waiting: [], groups: [] }), notice: historyNote() }),
+    ),
+  );
+
+  server.registerTool(
     "search_messages",
     {
       title: "Search messages",

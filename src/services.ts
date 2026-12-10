@@ -17,6 +17,7 @@ import type { MediaResolver } from "./media/types.js";
 import { Cipher } from "./security/crypto.js";
 import { createSqliteAuthState } from "./whatsapp/auth-store.js";
 import { ffmpegVoiceConverter } from "./media/voice.js";
+import { InboxService } from "./assistant/inbox.js";
 import { Outbox } from "./media/outbox.js";
 import { whisperTranscriber } from "./media/transcribe.js";
 import { Scheduler } from "./jobs/scheduler.js";
@@ -44,6 +45,7 @@ export interface Services {
   mediaStore: MediaStore;
   uploads: UploadSessions;
   outbox: Outbox;
+  inbox: InboxService;
   messaging: MessagingService;
   scheduler: Scheduler;
   batches: BatchService;
@@ -85,6 +87,7 @@ export function createServices(env: Env, logger: Logger, overrides: { db?: Db; t
   });
   logger.info({ voiceTranscription: transcribe !== undefined }, "voice note transcription");
   const conversations = new ConversationService({ db, audit, settings, directory, messaging, connection, cipher, transcribe });
+  const inbox = new InboxService({ history, directory, settings, transcribe, onError: (err) => logger.warn({ err }, "voice note transcription failed") });
   bindEvents(connection, {
     directory, history, settings, logger,
     onAck: (e) => messaging.handleAck(e),
@@ -92,11 +95,12 @@ export function createServices(env: Env, logger: Logger, overrides: { db?: Db; t
       messaging.reconcile(m);
       batches.handleIncoming(m);
       conversations.handleIncoming(m);
+      inbox.handleIncoming(m);
     },
   });
   const mcpUrl = `${env.PUBLIC_BASE_URL}/mcp`;
   const owner = new OwnerAuth(db, cipher, audit, { publicBaseUrl: env.PUBLIC_BASE_URL, setupToken: env.OWNER_SETUP_TOKEN, masterKeyB64: env.DATA_ENCRYPTION_KEY });
   const provider = createOidcProvider({ issuer: env.PUBLIC_BASE_URL, mcpUrl, cimdAllowedHosts: env.CIMD_ALLOWED_HOSTS, masterKeyB64: env.DATA_ENCRYPTION_KEY, db, cipher });
   const verifier = createTokenVerifier(provider, mcpUrl);
-  return { env, db, cipher, settings, audit, directory, history, transport, connection, media, mediaStore, uploads, outbox, messaging, scheduler, batches, conversations, owner, provider, verifier, mcpUrl };
+  return { env, db, cipher, settings, audit, directory, history, transport, connection, media, mediaStore, uploads, outbox, inbox, messaging, scheduler, batches, conversations, owner, provider, verifier, mcpUrl };
 }

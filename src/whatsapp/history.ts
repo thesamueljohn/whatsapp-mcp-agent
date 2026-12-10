@@ -30,6 +30,11 @@ export class HistoryStore {
     })();
   }
 
+  /** Fills in text found later, e.g. a voice-note transcript. */
+  setText(chatJid: string, id: string, text: string): void {
+    this.db.prepare("UPDATE messages SET body_enc = ? WHERE chat_jid = ? AND id = ?").run(this.cipher.encrypt(text.slice(0, 4096), `messages:${chatJid}:${id}`), chatJid, id);
+  }
+
   private rows(sql: string, ...params: unknown[]): StoredMessage[] {
     const rows = this.db.prepare(sql).all(...params) as {
       id: string;
@@ -59,8 +64,8 @@ export class HistoryStore {
   }
 
   /** Keyword search over decrypted bodies; bounded scan since history is retention-limited. */
-  search(opts: { keyword?: string; chatJid?: string; from?: number; to?: number; limit?: number }): StoredMessage[] {
-    const limit = Math.min(opts.limit ?? 20, 100);
+  search(opts: { keyword?: string; chatJid?: string; from?: number; to?: number; limit?: number; max?: number }): StoredMessage[] {
+    const limit = Math.min(opts.limit ?? 20, opts.max ?? 100);
     const rows = this.rows(
       "SELECT * FROM messages WHERE (? IS NULL OR chat_jid = ?) AND ts >= ? AND ts <= ? ORDER BY ts DESC LIMIT 5000",
       opts.chatJid ?? null,

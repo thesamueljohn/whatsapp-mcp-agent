@@ -136,6 +136,10 @@ Ask your assistant in plain words, for example:
 - "Send the choir group this reminder every Saturday at 7am." Manage it under **Scheduled**. It sends only while the server is running; more than 30 minutes late counts as missed.
 - "Send *Hi {first_name}, don't forget Sunday* to Ada, Bola and Chi." You must always confirm the list under **Bulk**. Messages go out 30-90 s apart, within the hourly and daily limits; anyone who replies "stop" is skipped.
 
+### Inbox
+
+With history storage on (Settings; encrypted, deleted after the retention period), ask "who is waiting for my reply?". Voice notes in one-to-one chats are transcribed on your computer. Only messages received while it is on are included.
+
 ### Sending files from Claude
 
 - **On the server's PC:** only the `Documents/WhatsApp Outbox` folder can be sent from (change with `OUTBOX_DIR`). Claude Code can copy a file there when you ask it to send one.
