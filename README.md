@@ -144,6 +144,10 @@ With history storage on (Settings; encrypted, deleted after the retention period
 
 "Draft replies to everyone waiting for me" saves them under **Drafts** in the dashboard, where you edit, send or discard them. "If Tolu has not replied by 5pm, nudge her" sends the nudge only if there is no reply; without a nudge it shows as due. For reminders to yourself use your calendar: WhatsApp does not notify you about your own messages.
 
+### Lists, templates and routines
+
+Save a list ("save Mum, Dad and Tolu as family") or a template, then "send the reminder template to family"; bulk sends still need your confirmation in the dashboard. In apps that support MCP prompts there are ready-made commands: daily brief, draft my replies, follow-ups due and end of day.
+
 ### Sending files from Claude
 
 - **On the server's PC:** only the `Documents/WhatsApp Outbox` folder can be sent from (change with `OUTBOX_DIR`). Claude Code can copy a file there when you ask it to send one.

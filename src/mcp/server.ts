@@ -1,6 +1,7 @@
 import { McpServer, type AuthInfo } from "@modelcontextprotocol/server";
 import type { MessagingService } from "../approvals/messaging.js";
 import type { Services } from "../services.js";
+import { registerPrompts } from "./prompts.js";
 import { registerTools } from "./tools.js";
 
 const COMMON =
@@ -23,5 +24,6 @@ export interface McpDeps {
 export function createMcpServer(deps: McpDeps, auth: AuthInfo | undefined): McpServer {
   const server = new McpServer({ name: "whatsapp-agent", version: "0.1.0" }, { instructions: buildInstructions(deps.services.settings.get("requireApproval")) });
   registerTools(server, deps, auth);
+  registerPrompts(server);
   return server;
 }

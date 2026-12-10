@@ -261,9 +261,10 @@ export function registerTools(server: McpServer, deps: McpDeps, auth: AuthInfo |
       title: "Prepare one message to many people or groups (does not send)",
       description:
         "Prepares the same message for several of the owner's contacts/groups. {name} and {first_name} are replaced per recipient. Sends nothing: the owner must ALWAYS confirm the recipient list in the dashboard (even when per-message approval is off); you cannot confirm it. Messages then go out slowly (30-90 s apart, within the hourly limit). " +
-        "If any recipient is ambiguous or unknown nothing is created; ask the user. Only use this when the user explicitly asks to message several recipients.",
+        "If any recipient is ambiguous or unknown nothing is created; ask the user. Only use this when the user explicitly asks to message several recipients. Give recipients, or the name of a saved list in list.",
       inputSchema: z.object({
-        recipients: z.array(z.string().min(1).max(100)).min(1).max(200),
+        recipients: z.array(z.string().min(1).max(100)).max(200).optional(),
+        list: z.string().max(60).optional(),
         text: z.string().max(4096).optional(),
         attachment_ids: z.array(z.string().max(64)).max(1).optional(),
         send_as: z.enum(["auto", "image", "document", "video", "audio", "voice_note"]).optional(),
@@ -271,8 +272,10 @@ export function registerTools(server: McpServer, deps: McpDeps, auth: AuthInfo |
       outputSchema: out({ status: z.string() }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    guarded<{ recipients: string[]; text?: string; attachment_ids?: string[]; send_as?: SendAs }>("whatsapp:send", (a) => {
-      const r = services.batches.prepare({ recipients: a.recipients, text: a.text, attachmentIds: a.attachment_ids, sendAs: a.send_as }, actor);
+    guarded<{ recipients?: string[]; list?: string; text?: string; attachment_ids?: string[]; send_as?: SendAs }>("whatsapp:send", (a) => {
+      const members = a.list ? services.saved.members(a.list) : [];
+      if (!members) return result({ status: "invalid", error: "no saved list with that name" }, "no saved list with that name", true);
+      const r = services.batches.prepare({ recipients: [...members, ...(a.recipients ?? [])], text: a.text, attachmentIds: a.attachment_ids, sendAs: a.send_as }, actor);
       if (r.status === "unresolved") return result({ status: "unresolved", problems: r.problems }, undefined, true);
       if (r.status === "invalid") return result({ status: "invalid", error: r.error }, r.error, true);
       const b = r.batch;
@@ -466,6 +469,59 @@ ${b.recipients.map((x) => `- ${x.name}`).join("\n")}`,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     guarded<{ id: string }>("whatsapp:send", ({ id }) => result({ closed: services.assistant.closeFollowUp(id, actor) })),
+  );
+
+  const local = (idempotentHint: boolean) => ({ readOnlyHint: false, destructiveHint: false, idempotentHint, openWorldHint: false });
+
+  server.registerTool(
+    "save_list",
+    {
+      title: "Save a recipient list",
+      description: "Saves or replaces a named list of contacts/groups (e.g. 'family') for bulk messages. Sends nothing. If any entry is ambiguous or unknown, nothing is saved; ask the user.",
+      inputSchema: z.object({ name: z.string().min(1).max(60), members: z.array(z.string().min(1).max(100)).min(1).max(200) }),
+      outputSchema: out({ status: z.string() }),
+      annotations: local(true),
+    },
+    guarded<{ name: string; members: string[] }>("whatsapp:send", ({ name, members }) => {
+      const r = services.saved.saveList(name, members);
+      return result({ ...r }, undefined, r.status !== "saved");
+    }),
+  );
+
+  server.registerTool(
+    "save_template",
+    {
+      title: "Save a message template",
+      description: "Saves or replaces a reusable message text. {name} and {first_name} are filled in by bulk messages; fill them in yourself for a single message. Sends nothing.",
+      inputSchema: z.object({ name: z.string().min(1).max(60), text: z.string().min(1).max(4096) }),
+      outputSchema: out({ saved: z.boolean() }),
+      annotations: local(true),
+    },
+    guarded<{ name: string; text: string }>("whatsapp:send", ({ name, text }) => result({ saved: services.saved.saveTemplate(name, text) })),
+  );
+
+  server.registerTool(
+    "list_saved",
+    {
+      title: "List saved lists and templates",
+      description: "The owner's saved recipient lists and message templates.",
+      inputSchema: z.object({}),
+      outputSchema: out({ lists: z.array(z.looseObject({ name: z.string() })), templates: z.array(z.looseObject({ name: z.string() })) }),
+      annotations: READ,
+    },
+    guarded<object>("whatsapp:read", () => result({ lists: services.saved.lists(), templates: services.saved.templates() })),
+  );
+
+  server.registerTool(
+    "delete_saved",
+    {
+      title: "Delete a saved list or template",
+      description: "Only when the user asks.",
+      inputSchema: z.object({ kind: z.enum(["list", "template"]), name: z.string().min(1).max(60) }),
+      outputSchema: out({ deleted: z.boolean() }),
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    guarded<{ kind: "list" | "template"; name: string }>("whatsapp:send", ({ kind, name }) => result({ deleted: services.saved.remove(kind, name) })),
   );
 
   server.registerTool(
