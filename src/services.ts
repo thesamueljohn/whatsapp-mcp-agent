@@ -1,4 +1,5 @@
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import type Provider from "oidc-provider";
 import type { Logger } from "pino";
 import type { OAuthTokenVerifier } from "@modelcontextprotocol/express";
@@ -16,6 +17,7 @@ import type { MediaResolver } from "./media/types.js";
 import { Cipher } from "./security/crypto.js";
 import { createSqliteAuthState } from "./whatsapp/auth-store.js";
 import { ffmpegVoiceConverter } from "./media/voice.js";
+import { Outbox } from "./media/outbox.js";
 import { whisperTranscriber } from "./media/transcribe.js";
 import { Scheduler } from "./jobs/scheduler.js";
 import { BatchService } from "./batches/service.js";
@@ -41,6 +43,7 @@ export interface Services {
   media: MediaResolver;
   mediaStore: MediaStore;
   uploads: UploadSessions;
+  outbox: Outbox;
   messaging: MessagingService;
   scheduler: Scheduler;
   batches: BatchService;
@@ -71,6 +74,7 @@ export function createServices(env: Env, logger: Logger, overrides: { db?: Db; t
   const connection = new ConnectionManager(transport, logger);
   const mediaStore = new MediaStore(db, cipher, env.DATA_DIR, { maxBytes: env.MAX_UPLOAD_MB * 1_048_576, ttlMs: () => settings.get("mediaRetentionHours") * 3_600_000 });
   const uploads = new UploadSessions(db, env.PUBLIC_BASE_URL);
+  const outbox = new Outbox(resolve(env.OUTBOX_DIR ?? join(homedir(), "Documents", "WhatsApp Outbox")), env.MAX_UPLOAD_MB * 1_048_576);
   const media: MediaResolver = overrides.media ?? mediaStore;
   const toVoiceNote = ffmpegVoiceConverter(env.FFMPEG_PATH, env.DATA_DIR);
   const messaging = new MessagingService({ db, audit, settings, directory, connection, media, toVoiceNote, publicBaseUrl: env.PUBLIC_BASE_URL });
@@ -94,5 +98,5 @@ export function createServices(env: Env, logger: Logger, overrides: { db?: Db; t
   const owner = new OwnerAuth(db, cipher, audit, { publicBaseUrl: env.PUBLIC_BASE_URL, setupToken: env.OWNER_SETUP_TOKEN, masterKeyB64: env.DATA_ENCRYPTION_KEY });
   const provider = createOidcProvider({ issuer: env.PUBLIC_BASE_URL, mcpUrl, cimdAllowedHosts: env.CIMD_ALLOWED_HOSTS, masterKeyB64: env.DATA_ENCRYPTION_KEY, db, cipher });
   const verifier = createTokenVerifier(provider, mcpUrl);
-  return { env, db, cipher, settings, audit, directory, history, transport, connection, media, mediaStore, uploads, messaging, scheduler, batches, conversations, owner, provider, verifier, mcpUrl };
+  return { env, db, cipher, settings, audit, directory, history, transport, connection, media, mediaStore, uploads, outbox, messaging, scheduler, batches, conversations, owner, provider, verifier, mcpUrl };
 }

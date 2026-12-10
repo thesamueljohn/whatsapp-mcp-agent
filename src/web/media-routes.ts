@@ -1,5 +1,6 @@
 import busboy from "busboy";
 import type { Express, Request, RequestHandler, Response } from "express";
+import rateLimit from "express-rate-limit";
 import type { Logger } from "pino";
 import type { MessagingService } from "../approvals/messaging.js";
 import type { AuditLog } from "../database/audit.js";
@@ -82,15 +83,34 @@ export function mountMediaRoutes(d: MediaRouteDeps): void {
 ${m.kind === "image" ? `<img class="qr" style="width:100%;height:auto;image-rendering:auto" src="/media/${esc(m.id)}/preview" alt="preview">` : ""}
 <p class="mut">Attachment ID</p><pre>${esc(m.id)}</pre><p class="mut">Expires ${esc(new Date(m.expiresAt).toLocaleString())}. Tell your AI assistant to use this attachment ID.</p></div>${t ? "" : ""}`;
 
+  // No sign-in: the single-use token is the permission, and it only allows storing one file (never sending).
+  app.post("/upload-direct/:token", rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: true, legacyHeaders: false }), async (req, res) => {
+    const sessionId = uploads.checkDirect(String(req.params.token));
+    if (!sessionId) return void res.status(410).json({ error: "Link expired or already used" });
+    try {
+      const { filename, data } = await readSingleFile(req, store.maxBytes);
+      const m = await store.save(data, filename, "upload");
+      if (!uploads.complete(sessionId, m.id)) {
+        store.delete(m.id);
+        return void res.status(410).json({ error: "Link already used" });
+      }
+      audit.record("direct-upload", "media.upload", m.id, { mime: m.mime, size: m.size });
+      res.status(201).json({ attachment_id: m.id, name: m.originalName, mime: m.mime, size: m.size, expires_at: m.expiresAt });
+    } catch (e) {
+      if (!(e instanceof MediaError)) d.logger.error({ err: e }, "direct upload failed");
+      res.status(status(e)).json({ error: e instanceof MediaError ? e.message : "Unexpected error" });
+    }
+  });
+
   app.get("/upload/:token", d.needSession(false), (req, res) => {
-    if (!uploads.check(String(req.params.token))) return void res.status(410).send(page("Upload", "<h1>This upload link has expired or was already used</h1><p class='mut'>Ask your AI assistant for a new one.</p>", { script: false }));
+    if (String(req.params.token).startsWith("direct.") || !uploads.check(String(req.params.token))) return void res.status(410).send(page("Upload", "<h1>This upload link has expired or was already used</h1><p class='mut'>Ask your AI assistant for a new one.</p>", { script: false }));
     const t = owner.csrfFor(req.ownerRaw!);
     res.send(page("Upload a file", `<h1>Upload a file</h1><p class="mut">Images, PDF, Word, Excel, PowerPoint, TXT or CSV, up to ${Math.floor(store.maxBytes / 1_048_576)} MB. The file is stored encrypted and deleted automatically.</p>
 <form method="post" enctype="multipart/form-data" action="/upload/${esc(req.params.token)}?_csrf=${encodeURIComponent(t)}"><input type="file" name="file" required><button>Upload</button></form>`, { script: false }));
   });
 
   app.post("/upload/:token", d.needSession(false), async (req, res) => {
-    const sessionId = uploads.check(String(req.params.token));
+    const sessionId = String(req.params.token).startsWith("direct.") ? null : uploads.check(String(req.params.token));
     if (!sessionId) return void res.status(410).send(page("Upload", "<h1>Link expired or already used</h1>", { script: false }));
     try {
       const { filename, data } = await readSingleFile(req, store.maxBytes);

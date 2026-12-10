@@ -49,17 +49,18 @@ export function sniff(data: Buffer, filename: string): Sniffed {
     }
     throw new MediaError("Archives are not supported (only Word, Excel and PowerPoint files)", "unsupported_type");
   }
-  // Plain text / CSV: only by extension AND only if the bytes really are UTF-8 text.
+  // Text formats: only by extension AND only if the bytes really are UTF-8 text.
   const ext = /\.([a-z0-9]+)$/i.exec(filename)?.[1]?.toLowerCase();
-  if ((ext === "txt" || ext === "csv") && !data.includes(0)) {
+  const text = { txt: "text/plain", csv: "text/csv", md: "text/markdown", ics: "text/calendar" }[ext ?? ""];
+  if (text && !data.includes(0)) {
     try {
       new TextDecoder("utf-8", { fatal: true }).decode(data);
-      return ext === "csv" ? { mime: "text/csv", ext: "csv", kind: "document" } : { mime: "text/plain", ext: "txt", kind: "document" };
+      return { mime: text, ext: ext!, kind: "document" };
     } catch {
       /* fall through */
     }
   }
-  throw new MediaError("Unsupported file type. Allowed: JPEG, PNG, GIF, WebP, PDF, Word, Excel, PowerPoint, TXT, CSV, MP3, M4A, AAC, OGG, WAV, MP4, MOV, WebM.", "unsupported_type");
+  throw new MediaError("Unsupported file type. Allowed: JPEG, PNG, GIF, WebP, PDF, Word, Excel, PowerPoint, TXT, CSV, MD, ICS, MP3, M4A, AAC, OGG, WAV, MP4, MOV, WebM.", "unsupported_type");
 }
 
 /** Display-name only: never used to build a filesystem path. Extension is forced to match the sniffed type. */

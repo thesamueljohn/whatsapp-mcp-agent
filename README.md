@@ -136,6 +136,12 @@ Ask your assistant in plain words, for example:
 - "Send the choir group this reminder every Saturday at 7am." Manage it under **Scheduled**. It sends only while the server is running; more than 30 minutes late counts as missed.
 - "Send *Hi {first_name}, don't forget Sunday* to Ada, Bola and Chi." You must always confirm the list under **Bulk**. Messages go out 30-90 s apart, within the hourly and daily limits; anyone who replies "stop" is skipped.
 
+### Sending files from Claude
+
+- **On the server's PC:** only the `Documents/WhatsApp Outbox` folder can be sent from (change with `OUTBOX_DIR`). Claude Code can copy a file there when you ask it to send one.
+- **Text it writes:** TXT, Markdown, CSV and calendar invites can be created and sent directly. For Word or PDF, use the outbox or an upload.
+- **claude.ai:** turn on code execution with network access under Settings > Capabilities and allow your server's domain. Claude can then push an attached file with a single-use link. If that is blocked, it gives you a sign-in upload link instead.
+
 WhatsApp can restrict numbers that send repetitive or unwanted messages. The limits reduce that risk but cannot remove it.
 
 ### Automated chats (Claude Code)

@@ -103,6 +103,9 @@ export class MediaStore implements MediaResolver {
   }
 }
 
+const DIRECT_PREFIX = "direct.";
+const DIRECT_TTL_MS = 5 * 60_000;
+
 /** Short-lived, single-use upload links. Only a hash of the token is stored. */
 export class UploadSessions {
   constructor(
@@ -112,10 +115,26 @@ export class UploadSessions {
   ) {}
 
   create(): { url: string; expiresAt: number } {
-    const token = randomToken(32);
+    const { token, expiresAt } = this.issue("", this.ttlMs);
+    return { url: `${this.publicBaseUrl}/upload/${token}`, expiresAt };
+  }
+
+  /** A link that needs no sign-in, for a program (e.g. Claude's code sandbox) to push one file to. Short-lived. */
+  createDirect(): { url: string; expiresAt: number } {
+    const { token, expiresAt } = this.issue(DIRECT_PREFIX, DIRECT_TTL_MS);
+    return { url: `${this.publicBaseUrl}/upload-direct/${token}`, expiresAt };
+  }
+
+  /** The prefix is part of the hashed token, so a sign-in link can never be replayed as a direct one. */
+  checkDirect(token: string): string | null {
+    return token.startsWith(DIRECT_PREFIX) ? this.check(token) : null;
+  }
+
+  private issue(prefix: string, ttlMs: number): { token: string; expiresAt: number } {
+    const token = prefix + randomToken(32);
     const now = Date.now();
-    this.db.prepare("INSERT INTO upload_sessions (id, token_hash, created_at, expires_at) VALUES (?, ?, ?, ?)").run(randomUUID(), sha256Hex(token), now, now + this.ttlMs);
-    return { url: `${this.publicBaseUrl}/upload/${token}`, expiresAt: now + this.ttlMs };
+    this.db.prepare("INSERT INTO upload_sessions (id, token_hash, created_at, expires_at) VALUES (?, ?, ?, ?)").run(randomUUID(), sha256Hex(token), now, now + ttlMs);
+    return { token, expiresAt: now + ttlMs };
   }
 
   /** Returns the session id if the token is valid, unexpired and unused. */

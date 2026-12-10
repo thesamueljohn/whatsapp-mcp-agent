@@ -415,15 +415,76 @@ ${b.recipients.map((x) => `- ${x.name}`).join("\n")}`,
     {
       title: "Create a secure upload link",
       description:
-        "Creates a short-lived, single-use link where the owner can upload an image or document (after signing in). Give the link to the user, wait for them to upload, then ask them for the attachment ID shown after upload (or call list_media). Use this when you cannot access a file directly.",
+        "Gets a file into the agent. If you have the file in a code sandbox (e.g. the user attached it to this chat), POST it yourself to direct_upload_url: curl -sS -F 'file=@/path/to/file' '<direct_upload_url>' - the reply contains the attachment_id (single use, 5 minutes). If that is impossible or the request is blocked, give upload_url to the user: they sign in, upload, and tell you the attachment ID (or call list_media). On the owner's own PC prefer attach_from_outbox.",
       inputSchema: z.object({}),
-      outputSchema: out({ upload_url: z.string(), expires_at: z.number() }),
+      outputSchema: out({ upload_url: z.string(), direct_upload_url: z.string(), expires_at: z.number() }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
     guarded<object>("media:upload", () => {
       const s = services.uploads.create();
+      const direct = services.uploads.createDirect();
       services.audit.record(actor, "media.upload_session");
-      return result({ upload_url: s.url, expires_at: s.expiresAt }, `Ask the user to open this link, sign in, and upload the file (valid until ${new Date(s.expiresAt).toISOString()}, single use):\n${s.url}`);
+      return result(
+        { upload_url: s.url, direct_upload_url: direct.url, expires_at: s.expiresAt },
+        `To push a file yourself: curl -sS -F 'file=@/path/to/file' '${direct.url}' (single use, 5 minutes).\nOr ask the user to open this link, sign in and upload (valid until ${new Date(s.expiresAt).toISOString()}):\n${s.url}`,
+      );
+    }),
+  );
+
+  server.registerTool(
+    "list_outbox",
+    {
+      title: "List files in the outbox folder",
+      description: "Lists files in the one folder on the owner's PC that can be sent from. To send a file that is elsewhere on that PC, ask the owner, then copy it into this folder.",
+      inputSchema: z.object({}),
+      outputSchema: out({ folder: z.string(), files: z.array(z.looseObject({ name: z.string() })) }),
+      annotations: READ,
+    },
+    guarded<object>("media:upload", async () => result({ folder: services.outbox.dir, files: await services.outbox.list() })),
+  );
+
+  const mediaFailure = (e: unknown) => {
+    const msg = e instanceof MediaError ? e.message : "Could not read that file";
+    return result({ error: msg }, msg, true);
+  };
+
+  server.registerTool(
+    "attach_from_outbox",
+    {
+      title: "Attach a file from the outbox folder",
+      description: "Takes one file (by name) from the outbox folder and returns an attachment ID for prepare_message or schedule_message. Only attach what the user asked for.",
+      inputSchema: z.object({ name: z.string().min(1).max(200) }),
+      outputSchema: out({ attachment_id: z.string() }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    guarded<{ name: string }>("media:upload", async ({ name }) => {
+      try {
+        const m = await services.mediaStore.save(await services.outbox.read(name), name, "upload");
+        services.audit.record(actor, "media.outbox", m.id, { size: m.size });
+        return result(mediaOut(m));
+      } catch (e) {
+        return mediaFailure(e);
+      }
+    }),
+  );
+
+  server.registerTool(
+    "create_text_file",
+    {
+      title: "Create a text file to send",
+      description: "Turns text you wrote (notes, a list, minutes, a CSV, a calendar invite) into a file and returns an attachment ID. The file name must end in .txt, .md, .csv or .ics.",
+      inputSchema: z.object({ filename: z.string().regex(/^[^\\/]{1,100}\.(txt|md|csv|ics)$/i), content: z.string().min(1).max(200_000) }),
+      outputSchema: out({ attachment_id: z.string() }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    guarded<{ filename: string; content: string }>("media:upload", async ({ filename, content }) => {
+      try {
+        const m = await services.mediaStore.save(Buffer.from(content, "utf8"), filename, "upload");
+        services.audit.record(actor, "media.create_text", m.id, { size: m.size });
+        return result(mediaOut(m));
+      } catch (e) {
+        return mediaFailure(e);
+      }
     }),
   );
 
