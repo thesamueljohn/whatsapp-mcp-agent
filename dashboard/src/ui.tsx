@@ -32,7 +32,7 @@ export function Toast({ msg, bad, onClose }: { msg: string; bad?: boolean; onClo
     <div role="status" className={`fixed inset-x-4 bottom-4 z-50 mx-auto max-w-md rounded-lg p-3 text-sm text-white shadow-lg ${bad ? "bg-red-700" : "bg-neutral-800"}`}>
       {msg}{" "}
       {msg.includes("re-authenticate") && (
-        <a className="font-semibold underline" href="/login?next=/">
+        <a className="link" href="/login?next=/">
           Re-authenticate
         </a>
       )}

@@ -27,7 +27,7 @@ export function Approvals({ notify, onChange }: { notify: (m: string, bad?: bool
           <h2 className="text-xl font-bold">{d.recipient.name}{d.recipient.isGroup && <span className="mut"> (group)</span>}</h2>
           <p className="mut break-all">{d.recipient.jid}</p>
           <p className="mut mt-3">{d.messageType === "text" ? "Message" : "Caption"}</p>
-          <pre className="whitespace-pre-wrap break-words rounded-lg bg-white p-3 text-sm dark:bg-neutral-950">{d.text ?? d.caption ?? "(none)"}</pre>
+          <pre className="pre">{d.text ?? d.caption ?? "(none)"}</pre>
           {d.attachments.map((a) => (
             <div key={a.id} className="mt-3">
               <p className="mut">Attachment: <b>{a.name}</b> ({a.mime})</p>

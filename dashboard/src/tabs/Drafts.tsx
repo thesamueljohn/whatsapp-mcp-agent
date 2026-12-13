@@ -22,7 +22,7 @@ export function Drafts({ notify }: { notify: (m: string, bad?: boolean) => void 
           <h2 className="font-bold">To {d.recipient.name}</h2>
           <p className="mut text-xs">Drafted {fmtTime(d.createdAt)}</p>
           {d.theyWroteSince && <p className="mt-1 text-sm">They have written again since this was drafted. Check the chat first.</p>}
-          <textarea className="mt-2 w-full" rows={3} maxLength={4000} aria-label={`Reply to ${d.recipient.name}`} value={edits[d.id] ?? d.text} onChange={(e) => setEdits({ ...edits, [d.id]: e.target.value })} />
+          <textarea className="input mt-2" rows={3} maxLength={4000} aria-label={`Reply to ${d.recipient.name}`} value={edits[d.id] ?? d.text} onChange={(e) => setEdits({ ...edits, [d.id]: e.target.value })} />
           <div className="mt-2 flex gap-2">
             <button className="btn flex-1" disabled={busy} onClick={() => act(`/api/reply-drafts/${d.id}/send`, "Sent", { text: edits[d.id] ?? d.text })}>Send</button>
             <button className="btn-bad flex-1" disabled={busy} onClick={() => act(`/api/reply-drafts/${d.id}/discard`, "Discarded")}>Discard</button>

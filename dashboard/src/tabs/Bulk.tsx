@@ -28,7 +28,7 @@ export function Bulk({ notify }: { notify: (m: string, bad?: boolean) => void })
           <h2 className="font-bold">{b.total} recipients - {b.status.replace("_", " ")}</h2>
           <p className="mut">{Object.entries(b.counts).map(([k, n]) => `${n} ${k.toLowerCase()}`).join(", ")}</p>
           {b.note && <p className="mut">{b.note}</p>}
-          <pre className="mt-2 whitespace-pre-wrap break-words rounded-lg bg-white p-3 text-sm dark:bg-neutral-950">{b.template || "(attachment only)"}</pre>
+          <pre className="mt-2 pre">{b.template || "(attachment only)"}</pre>
           {b.attachments > 0 && <p className="mut">Includes an attachment</p>}
           <details className="mt-2" open={b.status === "PENDING_CONFIRM"}>
             <summary className="mut cursor-pointer">Recipients</summary>

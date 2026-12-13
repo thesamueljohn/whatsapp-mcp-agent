@@ -87,7 +87,7 @@ export function Settings({ notify, onChange }: { notify: (m: string, bad?: boole
         {clients.data && clients.data.clients.length > 1 && (
           <button className="btn-bad mt-3" disabled={busy} onClick={() => { if (confirm("Revoke access for every AI client?")) void run(async () => { await api.post("/api/clients/revoke-all"); await clients.reload(); }, "All access revoked"); }}>Revoke all</button>
         )}
-        <p className="mut mt-3">Revoking needs a recent sign-in. <a className="font-semibold underline" href="/security">Security page</a> (passkeys)</p>
+        <p className="mut mt-3">Revoking needs a recent sign-in. <a className="link" href="/security">Security page</a> (passkeys)</p>
       </Card>
 
       <Card title="Audit log">

@@ -26,12 +26,12 @@ export function Overview({ data, notify }: { data: OverviewData | null; notify: 
         {c.lastError && <p className="mt-2 text-sm text-red-700 dark:text-red-400">{c.lastError}</p>}
         {c.pairingRequired && (
           <p className="mt-2 text-sm">
-            Re-pairing is required. <a className="font-semibold underline" href="#/pairing">Go to Pairing</a>
+            Re-pairing is required. <a className="link" href="#/pairing">Go to Pairing</a>
           </p>
         )}
         {c.state === "DISCONNECTED" && !c.pairingRequired && (
           <p className="mt-2 text-sm">
-            Not connected. <a className="font-semibold underline" href="#/pairing">Open Pairing</a> to connect.
+            Not connected. <a className="link" href="#/pairing">Open Pairing</a> to connect.
           </p>
         )}
       </Card>
@@ -39,7 +39,7 @@ export function Overview({ data, notify }: { data: OverviewData | null; notify: 
       <Card title="MCP endpoint">
         <p className="mut mb-2">Add this URL as a custom connector in Claude, ChatGPT or Codex.</p>
         <div className="flex flex-wrap items-center gap-2">
-          <code className="min-w-0 flex-1 break-all rounded-lg bg-neutral-200 px-3 py-2 text-sm dark:bg-neutral-800">{data.mcpUrl}</code>
+          <code className="min-w-0 flex-1 break-all rounded-lg pre !p-3">{data.mcpUrl}</code>
           <CopyButton text={data.mcpUrl} notify={notify} />
         </div>
       </Card>

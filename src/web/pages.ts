@@ -1,12 +1,13 @@
 export const esc = (s: unknown): string =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-const CSS = `:root{color-scheme:light dark;--bg:#fff;--fg:#14171a;--mut:#5b6670;--card:#f5f7f9;--bd:#d5dbe0;--ac:#0b6e4f;--bad:#b3261e}
-@media(prefers-color-scheme:dark){:root{--bg:#101316;--fg:#e8ecef;--mut:#9aa6b0;--card:#1a1f24;--bd:#2c343b;--ac:#3ac28f;--bad:#ff8a80}}
+const CSS = `:root{color-scheme:light dark;--bg:#fff;--fg:#0d0d0d;--mut:#5d5d5d;--card:#f7f7f7;--bd:#e5e5e5;--ac:#0b7a57;--bad:#b3261e}
+@media(prefers-color-scheme:dark){:root{--bg:#121212;--fg:#f5f5f5;--mut:#a8a8a8;--card:#1e1e1e;--bd:#2e2e2e;--ac:#35c794;--bad:#ff8a80}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
-main{max-width:34rem;margin:0 auto;padding:1.25rem 16px 3rem}h1{font-size:1.35rem}.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:1rem;margin:1rem 0}
-.mut{color:var(--mut);font-size:.9rem}input,button{font:inherit;padding:.65rem .8rem;border-radius:8px;border:1px solid var(--bd);background:var(--bg);color:var(--fg);width:100%;margin:.3rem 0}
-button{cursor:pointer;background:var(--ac);color:#fff;border:0;font-weight:600}button.sec{background:transparent;color:var(--fg);border:1px solid var(--bd)}button.bad{background:var(--bad)}
+main{max-width:34rem;margin:0 auto;padding:1.25rem 16px 3rem}h1{font-size:1.35rem}.card{background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:1.25rem;margin:1rem 0}
+a{color:var(--ac)}:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.mut{color:var(--mut);font-size:.9rem}input,button{font:inherit;padding:.65rem .8rem;border-radius:12px;border:1px solid var(--bd);background:var(--bg);color:var(--fg);width:100%;margin:.3rem 0}
+button{cursor:pointer;background:var(--fg);color:var(--bg);border:0;border-radius:999px;font-weight:600}button.sec{background:transparent;color:var(--fg);border:1px solid var(--bd)}button.bad{background:#b3261e;color:#fff}
 .row{display:flex;gap:.6rem}.row>*{flex:1}pre{white-space:pre-wrap;word-break:break-word;margin:.4rem 0}.err{color:var(--bad)}img.qr{width:200px;height:200px;image-rendering:pixelated;background:#fff;padding:6px;border-radius:8px}`;
 
 export function page(title: string, body: string, opts: { csrf?: string; script?: boolean } = {}): string {
