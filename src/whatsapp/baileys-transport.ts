@@ -18,6 +18,7 @@ import type {
   CloseReason,
   IncomingMessage,
   MediaPayload,
+  MessageKey,
   PollPayload,
   SendOptions,
   SendResult,
@@ -216,7 +217,12 @@ export class BaileysTransport implements WaTransport {
 
   private async send(jid: string, content: Parameters<WASocket["sendMessage"]>[1], opts?: SendOptions): Promise<SendResult> {
     if (!this.sock) throw new Error("Socket not started");
-    const quoted = opts?.quotedMessageId ? { quoted: { key: { remoteJid: jid, id: opts.quotedMessageId }, message: {} } as WAMessage } : undefined;
+    const q = opts?.quoted;
+    const quoted = q
+      ? { quoted: { key: { remoteJid: jid, id: q.id, fromMe: q.fromMe, participant: q.participant }, message: q.text ? { conversation: q.text } : {} } as WAMessage }
+      : opts?.quotedMessageId
+        ? { quoted: { key: { remoteJid: jid, id: opts.quotedMessageId }, message: {} } as WAMessage }
+        : undefined;
     const res = await this.sock.sendMessage(jid, content, quoted);
     if (!res?.key.id) throw new Error("WhatsApp returned no message id");
     return {
@@ -236,6 +242,14 @@ export class BaileysTransport implements WaTransport {
 
   sendPoll(jid: string, p: PollPayload, opts?: SendOptions): Promise<SendResult> {
     return this.send(jid, { poll: { name: p.question, values: p.options, selectableCount: p.multiple ? p.options.length : 1 } }, opts);
+  }
+
+  react(jid: string, k: MessageKey, emoji: string): Promise<SendResult> {
+    return this.send(jid, { react: { text: emoji, key: { remoteJid: jid, id: k.id, fromMe: k.fromMe, participant: k.participant } } });
+  }
+
+  revoke(jid: string, k: MessageKey): Promise<SendResult> {
+    return this.send(jid, { delete: { remoteJid: jid, id: k.id, fromMe: k.fromMe, participant: k.participant } });
   }
 
   decryptPollVote(a: { creation: Uint8Array; pollId: string; creatorJids: string[]; voterJids: string[]; enc: { encPayload: Uint8Array; encIv: Uint8Array } }) {

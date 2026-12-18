@@ -154,7 +154,7 @@ export function registerTools(server: McpServer, deps: McpDeps, auth: AuthInfo |
       title: "Prepare an outgoing WhatsApp message (does not send)",
       description:
         "Creates an immutable draft for the owner to approve. Does NOT send anything. Give recipient_jid (from a search) or a recipient name/number; if the name is ambiguous the candidates are returned and you must ask the user. " +
-        "Optionally attach one uploaded file via attachment_ids (image, video, audio or document) with an optional caption; set send_as to voice_note to deliver audio as a voice note. To ask people to vote, pass poll (a question and 2-12 options) instead of text. If the owner requires approval, show the preview to the user and ask them to approve it at the returned approval_url; if the result says the draft is pre-approved, no approval step is needed.",
+        "Optionally attach one uploaded file via attachment_ids (image, video, audio or document) with an optional caption; set send_as to voice_note to deliver audio as a voice note. To ask people to vote, pass poll (a question and 2-12 options) instead of text. To react with an emoji pass reaction; to take back something this agent sent pass unsend_message_id. If the owner requires approval, show the preview to the user and ask them to approve it at the returned approval_url; if the result says the draft is pre-approved, no approval step is needed.",
       inputSchema: z.object({
         recipient_jid: z.string().max(100).optional(),
         recipient: z.string().max(100).optional(),
@@ -163,16 +163,22 @@ export function registerTools(server: McpServer, deps: McpDeps, auth: AuthInfo |
         attachment_ids: z.array(z.string().max(64)).max(1).optional(),
         send_as_document: z.boolean().optional().describe("Send an image as a document to preserve original quality"),
         send_as: z.enum(["auto", "image", "document", "video", "audio", "voice_note"]).optional().describe("How to deliver the attachment; default auto"),
-        quoted_message_id: z.string().max(100).optional(),
+        quoted_message_id: z.string().max(100).optional().describe("Reply to this message (its id from get_recent_messages); the quote shows its text"),
         poll: pollShape.optional(),
+        reaction: z
+          .object({ message_id: z.string().max(100), emoji: z.string().max(8), from_me: z.boolean().default(false), sender_jid: z.string().max(100).optional() })
+          .optional()
+          .describe("React to a message with one emoji instead of sending content (empty emoji removes your reaction). message_id comes from get_recent_messages; in groups the sender is looked up from history."),
+        unsend_message_id: z.string().max(100).optional().describe("Delete one of this agent's own messages for everyone (its WhatsApp message id from get_message_status); only within about two days. Only when the user asks."),
       }),
       outputSchema: out({ status: z.string() }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    guarded<{ recipient_jid?: string; recipient?: string; text?: string; caption?: string; attachment_ids?: string[]; send_as_document?: boolean; send_as?: SendAs; quoted_message_id?: string; poll?: PollArg }>(
+    guarded<{ recipient_jid?: string; recipient?: string; text?: string; caption?: string; attachment_ids?: string[]; send_as_document?: boolean; send_as?: SendAs; quoted_message_id?: string; poll?: PollArg; reaction?: { message_id: string; emoji: string; from_me: boolean; sender_jid?: string }; unsend_message_id?: string }>(
       "whatsapp:send",
       (a) => {
-        const r = messaging.prepare({ recipientJid: a.recipient_jid, recipient: a.recipient, text: a.text, caption: a.caption, attachmentIds: a.attachment_ids, sendAsDocument: a.send_as_document, sendAs: a.send_as, quotedMessageId: a.quoted_message_id, poll: toPoll(a.poll) }, actor);
+        const r = messaging.prepare({ recipientJid: a.recipient_jid, recipient: a.recipient, text: a.text, caption: a.caption, attachmentIds: a.attachment_ids, sendAsDocument: a.send_as_document, sendAs: a.send_as, quotedMessageId: a.quoted_message_id, poll: toPoll(a.poll),
+          action: a.reaction ? { kind: "react", messageId: a.reaction.message_id, emoji: a.reaction.emoji, fromMe: a.reaction.from_me, participant: a.reaction.sender_jid } : a.unsend_message_id ? { kind: "unsend", messageId: a.unsend_message_id } : undefined }, actor);
         if (r.status === "prepared") {
           const d = r.draft;
           if (d.status === "APPROVED") {
@@ -283,6 +289,83 @@ export function registerTools(server: McpServer, deps: McpDeps, auth: AuthInfo |
       const r = services.scheduler.createPollResults({ pollId: a.poll_id, sendAt: Date.parse(a.send_at), names: a.include_names }, actor);
       return r.status === "scheduled" ? result({ status: "scheduled", needs_owner_approval: r.schedule.status === "PENDING_APPROVAL", schedule: r.schedule }) : result({ status: "invalid", error: r.error }, r.error, true);
     }),
+  );
+
+  server.registerTool(
+    "create_event",
+    {
+      title: "Invite one chat to an event",
+      description:
+        "In one go: sends the details to ONE person or group, a Yes/No/Maybe poll, schedules reminders, and schedules a head-count message before the start. starts_at is ISO 8601 with offset. remind_before_minutes defaults to [1440, 60]; results_before_minutes defaults to 120 (0 skips the head count). Only when the user asked for this event, and tell them exactly what was sent and scheduled. If the owner requires approval, the invitation and poll wait for approval and so do the scheduled items.",
+      inputSchema: z.object({
+        recipient_jid: z.string().max(100).optional(),
+        recipient: z.string().max(100).optional(),
+        title: z.string().min(1).max(120),
+        starts_at: z.iso.datetime({ offset: true }),
+        place: z.string().max(200).optional(),
+        details: z.string().max(1000).optional(),
+        timezone: z.string().max(60).default("Africa/Lagos"),
+        remind_before_minutes: z.array(z.number().int().min(1).max(10080)).max(3).optional(),
+        results_before_minutes: z.number().int().min(0).max(10080).optional(),
+      }),
+      outputSchema: out({ status: z.string() }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    guarded<{ recipient_jid?: string; recipient?: string; title: string; starts_at: string; place?: string; details?: string; timezone: string; remind_before_minutes?: number[]; results_before_minutes?: number }>("whatsapp:send", async (a) => {
+      let r;
+      try {
+        r = await services.events.create({ recipientJid: a.recipient_jid, recipient: a.recipient, title: a.title, startsAt: Date.parse(a.starts_at), place: a.place, details: a.details, timezone: a.timezone, remindBeforeMinutes: a.remind_before_minutes, resultsBeforeMinutes: a.results_before_minutes }, actor);
+      } catch {
+        return result({ status: "invalid", error: "could not read the time zone" }, "Could not read the time zone.", true);
+      }
+      if (r.status === "ambiguous") return result({ ...r }, "Several recipients match. Ask the user which one.");
+      return result({ ...r }, undefined, r.status !== "created");
+    }),
+  );
+
+  server.registerTool(
+    "save_occasion",
+    {
+      title: "Remember a birthday or other date",
+      description: "Saves a day each year (e.g. a birthday) for one contact so greetings can be drafted ahead. Month 1-12 and day. Sends nothing. Replaces the label if the same date is saved again.",
+      inputSchema: z.object({ recipient_jid: z.string().max(100).optional(), recipient: z.string().max(100).optional(), kind: z.enum(["birthday", "anniversary", "other"]), label: z.string().max(100).optional(), month: z.number().int().min(1).max(12), day: z.number().int().min(1).max(31) }),
+      outputSchema: out({ status: z.string() }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    guarded<{ recipient_jid?: string; recipient?: string; kind: "birthday" | "anniversary" | "other"; label?: string; month: number; day: number }>("whatsapp:send", (a) => {
+      const r = services.occasions.save({ recipientJid: a.recipient_jid, recipient: a.recipient, kind: a.kind, label: a.label, month: a.month, day: a.day });
+      return r.status === "saved" ? result({ ...r }) : problem(r);
+    }),
+  );
+
+  server.registerTool(
+    "list_upcoming_occasions",
+    {
+      title: "Birthdays and dates coming up",
+      description: "Saved dates in the next days (default 14, including today), soonest first.",
+      inputSchema: z.object({ days: z.number().int().min(0).max(366).default(14), timezone: z.string().max(60).default("Africa/Lagos") }),
+      outputSchema: out({ occasions: z.array(z.looseObject({ id: z.string() })) }),
+      annotations: READ,
+    },
+    guarded<{ days: number; timezone: string }>("whatsapp:read", ({ days, timezone }) => {
+      try {
+        return result({ occasions: services.occasions.upcoming(days, timezone) });
+      } catch {
+        return result({ error: "could not read the time zone" }, "Could not read the time zone.", true);
+      }
+    }),
+  );
+
+  server.registerTool(
+    "delete_occasion",
+    {
+      title: "Forget a saved date",
+      description: "Removes one saved date by id, only when the user asks.",
+      inputSchema: z.object({ id: z.string().uuid() }),
+      outputSchema: out({ deleted: z.boolean() }),
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    guarded<{ id: string }>("whatsapp:send", ({ id }) => result({ deleted: services.occasions.remove(id) })),
   );
 
   server.registerTool(

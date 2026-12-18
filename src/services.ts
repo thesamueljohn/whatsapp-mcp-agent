@@ -22,6 +22,8 @@ import { AssistantService } from "./assistant/followups.js";
 import { SavedItems } from "./assistant/saved.js";
 import { InboxService } from "./assistant/inbox.js";
 import { PollService } from "./polls/service.js";
+import { EventsService } from "./assistant/events.js";
+import { OccasionService } from "./assistant/occasions.js";
 import { SentStore } from "./whatsapp/sent-store.js";
 import { Outbox } from "./media/outbox.js";
 import { whisperTranscriber, type Transcriber } from "./media/transcribe.js";
@@ -53,6 +55,8 @@ export interface Services {
   inbox: InboxService;
   assistant: AssistantService;
   polls: PollService;
+  events: EventsService;
+  occasions: OccasionService;
   speak?: Synthesizer;
   sentStore: SentStore;
   saved: SavedItems;
@@ -93,10 +97,12 @@ export function createServices(env: Env, logger: Logger, overrides: { db?: Db; t
   const toVoiceNote = ffmpegVoiceConverter(env.FFMPEG_PATH, env.DATA_DIR);
   const polls = new PollService({ db, audit, sent: sentStore, directory, transport, onError: (err) => logger.warn({ err }, "poll vote failed") });
   const waveform = toVoiceNote ? ffmpegWaveform(env.FFMPEG_PATH, env.DATA_DIR) : undefined;
-  const messaging = new MessagingService({ db, audit, settings, directory, connection, media, toVoiceNote, waveform, publicBaseUrl: env.PUBLIC_BASE_URL, sent: sentStore, polls });
+  const messaging = new MessagingService({ db, audit, settings, directory, connection, media, toVoiceNote, waveform, publicBaseUrl: env.PUBLIC_BASE_URL, sent: sentStore, history, polls });
   const scheduler = new Scheduler({ db, audit, settings, messaging, mediaStore, connection, polls });
   const assistant = new AssistantService({ db, cipher, audit, directory, messaging, scheduler });
   const saved = new SavedItems({ db, directory });
+  const events = new EventsService({ messaging, scheduler });
+  const occasions = new OccasionService({ db, directory, messaging });
   const batches = new BatchService({ db, audit, settings, directory, messaging, mediaStore, connection, publicBaseUrl: env.PUBLIC_BASE_URL });
   const transcribe = whisperTranscriber({
     ffmpeg: env.FFMPEG_PATH, whisper: env.WHISPER_PATH, model: env.WHISPER_MODEL || join(env.DATA_DIR, "whisper", "ggml-base.bin"), language: env.WHISPER_LANGUAGE, workDir: env.DATA_DIR, minFreeBytes: env.WHISPER_MIN_FREE_MB * 1_048_576,
@@ -122,5 +128,5 @@ export function createServices(env: Env, logger: Logger, overrides: { db?: Db; t
   const owner = new OwnerAuth(db, cipher, audit, { publicBaseUrl: env.PUBLIC_BASE_URL, setupToken: env.OWNER_SETUP_TOKEN, masterKeyB64: env.DATA_ENCRYPTION_KEY });
   const provider = createOidcProvider({ issuer: env.PUBLIC_BASE_URL, mcpUrl, cimdAllowedHosts: env.CIMD_ALLOWED_HOSTS, masterKeyB64: env.DATA_ENCRYPTION_KEY, db, cipher });
   const verifier = createTokenVerifier(provider, mcpUrl);
-  return { env, db, cipher, settings, audit, directory, history, transport, connection, media, mediaStore, uploads, outbox, inbox, assistant, saved, polls, speak, sentStore, messaging, scheduler, batches, conversations, owner, provider, verifier, mcpUrl };
+  return { env, db, cipher, settings, audit, directory, history, transport, connection, media, mediaStore, uploads, outbox, inbox, assistant, saved, polls, events, occasions, speak, sentStore, messaging, scheduler, batches, conversations, owner, provider, verifier, mcpUrl };
 }

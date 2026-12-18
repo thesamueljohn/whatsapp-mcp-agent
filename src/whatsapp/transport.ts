@@ -62,8 +62,13 @@ export interface MediaPayload {
   waveform?: Uint8Array;
 }
 
+/** A message in a chat, as WhatsApp identifies it. In groups, `participant` is the sender. */
+export interface MessageKey { id: string; fromMe: boolean; participant?: string }
+
 export interface SendOptions {
   quotedMessageId?: string;
+  /** A message to quote, with its text so the quote shows what is being answered. */
+  quoted?: MessageKey & { text?: string };
 }
 
 export interface WaTransport {
@@ -74,6 +79,10 @@ export interface WaTransport {
   sendText(jid: string, text: string, opts?: SendOptions): Promise<SendResult>;
   sendMedia(jid: string, media: MediaPayload, opts?: SendOptions): Promise<SendResult>;
   sendPoll(jid: string, poll: PollPayload, opts?: SendOptions): Promise<SendResult>;
+  /** An empty emoji removes the reaction. */
+  react(jid: string, key: MessageKey, emoji: string): Promise<SendResult>;
+  /** Deletes one of our own messages for everyone. */
+  revoke(jid: string, key: MessageKey): Promise<SendResult>;
   setTyping?(jid: string, on: boolean, mode?: "composing" | "recording"): Promise<void>;
   /** Reads a vote on a poll we sent. Returns the voter and the chosen options (hex SHA-256 of each option text). */
   decryptPollVote?(a: { creation: Uint8Array; pollId: string; creatorJids: string[]; voterJids: string[]; enc: { encPayload: Uint8Array; encIv: Uint8Array } }): { voter: string; selected: string[] } | undefined;

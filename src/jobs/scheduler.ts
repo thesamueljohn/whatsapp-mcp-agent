@@ -104,15 +104,17 @@ export class Scheduler {
     const now = this.now();
     if (!Number.isFinite(input.sendAt) || input.sendAt <= now) return { status: "invalid", error: "send_at must be in the future" };
     if (input.sendAt > now + YEAR) return { status: "invalid", error: "send_at cannot be more than a year ahead" };
-    const poll = this.d.polls?.find(input.pollId);
-    if (!poll) return { status: "invalid", error: "no poll with that id was sent by this agent" };
+    const sent = this.d.polls?.find(input.pollId);
+    const pending = sent ? undefined : (this.d.db.prepare("SELECT recipient_jid, recipient_name, poll FROM drafts WHERE id = ? AND send_kind = 'poll'").get(input.pollId) as { recipient_jid: string; recipient_name: string; poll: string } | undefined);
+    if (!sent && !pending) return { status: "invalid", error: "no poll with that id was sent by this agent" };
+    const poll = { id: input.pollId, chat_jid: (sent?.chat_jid ?? pending!.recipient_jid) as string, question: sent?.question ?? (JSON.parse(pending!.poll) as { question: string }).question, name: pending?.recipient_name };
     const needsApproval = this.d.settings.get("requireApproval");
     const base = {
       recipient_jid: poll.chat_jid, message_type: "poll_results", text: null, caption: null, attachment_hashes: "[]", send_as: "auto" as SendAs,
       first_run_at: input.sendAt, recurrence: "none" as Recurrence, poll: null, results_of: JSON.stringify({ pollId: poll.id, names: input.names === true }),
     };
     const row: Row = {
-      ...base, unless_reply_since: null, id: randomUUID(), recipient_name: this.d.polls!.results(poll.id)!.chat.name, attachment_ids: "[]", run_at: input.sendAt,
+      ...base, unless_reply_since: null, id: randomUUID(), recipient_name: poll.name ?? this.d.polls!.results(poll.id)!.chat.name, attachment_ids: "[]", run_at: input.sendAt,
       status: needsApproval ? "PENDING_APPROVAL" : "SCHEDULED", content_hash: hashOf(base), created_by: actor,
       approved_by: needsApproval ? null : "auto-approval (owner disabled per-message approval)", last_run_at: null, last_result: null, created_at: now,
     };
@@ -240,7 +242,7 @@ export class Scheduler {
       id: r.id,
       recipient: { jid: r.recipient_jid, name: r.recipient_name, isGroup: r.recipient_jid.endsWith("@g.us") },
       messageType: r.message_type, text: r.text, caption: r.caption, poll: r.poll ? (JSON.parse(r.poll) as PollDef) : null,
-      resultsOf: r.results_of ? { pollId: (JSON.parse(r.results_of) as { pollId: string }).pollId, question: this.d.polls?.results((JSON.parse(r.results_of) as { pollId: string }).pollId)?.question ?? "" } : null,
+      resultsOf: r.results_of ? { pollId: (JSON.parse(r.results_of) as { pollId: string }).pollId, question: this.d.polls?.results((JSON.parse(r.results_of) as { pollId: string }).pollId)?.question ?? "(poll not sent yet)" } : null,
       sendAt: new Date(r.run_at).toISOString(),
       repeat: r.recurrence, status: r.status, lastResult: r.last_result,
     };

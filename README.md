@@ -152,6 +152,18 @@ Save a list ("save Mum, Dad and Tolu as family") or a template, then "send the r
 
 "Ask the choir group: service at 8am or 10am?" sends a WhatsApp poll (2 to 12 options, one or several choices). Polls can be scheduled like any message, including repeating ones. Ask who voted for what, or have the results posted to the same chat at a time you choose. Votes are read on this server, so only polls sent by this agent can be read. See the **Polls** tab.
 
+### Reactions, replies and deleting
+
+Claude can react to a message with an emoji, reply with a real quote (the quoted words show up in WhatsApp), and delete one of its own messages for everyone within about two days. These follow the same approval, kill switch and rate-limit rules as any message. Reactions and quotes in groups need message history on so the sender can be looked up.
+
+### Events
+
+"Invite the choir group to Saturday rehearsal at 4pm" sends the details and a Yes/No/Maybe poll to that one chat, schedules reminders (a day and an hour before by default) and posts a head count from the votes two hours before. If the invitation cannot be sent, nothing is scheduled.
+
+### Birthdays and other dates
+
+Save dates ("Ada's birthday is 30 December"), and the **occasion greetings** command drafts a message for each one coming up into the Drafts tab for you to review. Nothing is sent without you.
+
 ### Voice
 
 - **Text to voice note:** Claude can speak text with a built-in synthetic voice (Piper) and send or schedule it as a voice note. It is not your own voice and is never presented as a real recording.

@@ -6,6 +6,8 @@ export interface StoredMessage {
   id: string;
   chatJid: string;
   fromMe: boolean;
+  /** In groups, who sent it. */
+  senderJid: string | null;
   ts: number;
   type: string;
   text: string | null;
@@ -40,6 +42,7 @@ export class HistoryStore {
       id: string;
       chat_jid: string;
       from_me: number;
+      sender_jid: string | null;
       ts: number;
       type: string;
       body_enc: string | null;
@@ -48,10 +51,15 @@ export class HistoryStore {
       id: r.id,
       chatJid: r.chat_jid,
       fromMe: r.from_me === 1,
+      senderJid: r.sender_jid,
       ts: r.ts,
       type: r.type,
       text: r.body_enc ? this.cipher.decryptString(r.body_enc, `messages:${r.chat_jid}:${r.id}`) : null,
     }));
+  }
+
+  find(chatJid: string, id: string): StoredMessage | undefined {
+    return this.rows("SELECT * FROM messages WHERE chat_jid = ? AND id = ?", chatJid, id)[0];
   }
 
   recent(chatJid: string, limit = 20, before?: number): StoredMessage[] {

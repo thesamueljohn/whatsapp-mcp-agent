@@ -5,6 +5,7 @@ import { migrate } from "../src/database/migrate.js";
 import { Cipher } from "../src/security/crypto.js";
 import type {
   MediaPayload,
+  MessageKey,
   PollPayload,
   SendOptions,
   SendResult,
@@ -26,7 +27,7 @@ export class MockTransport implements WaTransport {
   starts = 0;
   stops = 0;
   cleared = 0;
-  sent: { jid: string; text?: string; media?: MediaPayload; poll?: PollPayload }[] = [];
+  sent: { jid: string; text?: string; media?: MediaPayload; poll?: PollPayload; reaction?: { key: MessageKey; emoji: string }; revoke?: MessageKey; opts?: SendOptions }[] = [];
   session = true;
   failSend?: Error;
   startError?: Error;
@@ -43,9 +44,19 @@ export class MockTransport implements WaTransport {
   async requestPairingCode() {
     return "ABCD-1234";
   }
-  async sendText(jid: string, text: string, _o?: SendOptions): Promise<SendResult> {
+  async react(jid: string, key: MessageKey, emoji: string): Promise<SendResult> {
     if (this.failSend) throw this.failSend;
-    this.sent.push({ jid, text });
+    this.sent.push({ jid, reaction: { key, emoji } });
+    return { waMessageId: `wa${this.sent.length}`, timestamp: Date.now() };
+  }
+  async revoke(jid: string, key: MessageKey): Promise<SendResult> {
+    if (this.failSend) throw this.failSend;
+    this.sent.push({ jid, revoke: key });
+    return { waMessageId: `wa${this.sent.length}`, timestamp: Date.now() };
+  }
+  async sendText(jid: string, text: string, o?: SendOptions): Promise<SendResult> {
+    if (this.failSend) throw this.failSend;
+    this.sent.push({ jid, text, opts: o });
     return { waMessageId: `wa${this.sent.length}`, timestamp: Date.now() };
   }
   async sendPoll(jid: string, poll: PollPayload): Promise<SendResult> {

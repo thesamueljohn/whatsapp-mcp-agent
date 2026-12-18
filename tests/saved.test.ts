@@ -21,6 +21,6 @@ describe("saved lists, templates and routines", () => {
     expect(t.transport.sent).toHaveLength(0);
 
     const prompts = await rpc(t, token, "prompts/list");
-    expect((prompts.body.result.prompts as { name: string }[]).map((p) => p.name)).toEqual(["daily_brief", "draft_replies", "follow_ups_due", "end_of_day"]);
+    expect((prompts.body.result.prompts as { name: string }[]).map((p) => p.name)).toEqual(["daily_brief", "draft_replies", "follow_ups_due", "occasion_greetings", "end_of_day"]);
   });
 });

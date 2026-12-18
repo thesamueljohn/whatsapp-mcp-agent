@@ -25,6 +25,12 @@ const ROUTINES = [
     text: "Use list_follow_ups. Show what is due with no reply, suggest a one-line nudge for each, and offer to close the ones that were answered.",
   },
   {
+    name: "occasion_greetings",
+    title: "Occasion greetings",
+    description: "Draft birthday and other greetings for the coming days",
+    text: "Use list_upcoming_occasions (7 days). If Google Calendar is connected, also look for birthdays or anniversaries there that are not saved yet and offer to add them with save_occasion. For each person coming up, write a short warm message in my voice and save it with save_reply_drafts so I can review and send it from the Drafts tab. Do not invent details about the person; if a greeting needs a fact I have not given you, ask me.",
+  },
+  {
     name: "end_of_day",
     title: "End of day",
     description: "Wrap up and set up tomorrow",
