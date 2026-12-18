@@ -11,6 +11,34 @@ export type VoiceConverter = (audio: Buffer) => Promise<Buffer>;
 
 export const isOpusOgg = (b: Buffer): boolean => b.subarray(0, 4).toString("latin1") === "OggS" && b.subarray(0, 128).includes("OpusHead");
 
+/** 64 loudness values (0-100), which is what WhatsApp draws for a voice note. */
+export type WaveformMaker = (audio: Buffer) => Promise<Uint8Array | undefined>;
+
+export function ffmpegWaveform(ffmpeg: string, workDir: string): WaveformMaker {
+  return async (audio) => {
+    const dir = await mkdtemp(join(workDir, "wave-"));
+    try {
+      const input = join(dir, "in");
+      await writeFile(input, audio, { mode: 0o600 });
+      const { stdout } = (await run(ffmpeg, ["-nostdin", "-v", "error", "-protocol_whitelist", "file", "-i", input, "-vn", "-t", "600", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"], { timeout: 60_000, maxBuffer: 16_000_000, encoding: "buffer" })) as { stdout: Buffer };
+      const n = Math.floor(stdout.length / 2);
+      if (n < 64) return undefined;
+      const block = Math.floor(n / 64);
+      const avg = Array.from({ length: 64 }, (_, i) => {
+        let sum = 0;
+        for (let j = 0; j < block; j++) sum += Math.abs(stdout.readInt16LE((i * block + j) * 2));
+        return sum / block;
+      });
+      const peak = Math.max(...avg) || 1;
+      return Uint8Array.from(avg, (v) => Math.round((v / peak) * 100));
+    } catch {
+      return undefined;
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  };
+}
+
 /** Returns undefined when ffmpeg is not installed, so callers can refuse instead of pretending. */
 export function ffmpegVoiceConverter(ffmpeg: string, workDir: string): VoiceConverter | undefined {
   if (spawnSync(ffmpeg, ["-version"], { stdio: "ignore", timeout: 10_000 }).status !== 0) return undefined;

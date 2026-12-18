@@ -18,6 +18,7 @@ const settingsPatch = z
     maxBatchSize: z.number().int().min(1).max(200),
     maxBulkPerDay: z.number().int().min(1).max(500),
     defaultRegion: z.string().regex(/^[A-Z]{2}$/),
+    voiceTranscription: z.boolean(),
     purgeHistory: z.boolean(),
   })
   .partial()

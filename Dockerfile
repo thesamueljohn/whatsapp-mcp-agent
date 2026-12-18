@@ -22,10 +22,41 @@ RUN npm --prefix dashboard ci --ignore-scripts
 COPY dashboard ./dashboard
 RUN npm --prefix dashboard run build
 
+# Optional voice tools. A failed download or build only switches that feature off; the server still deploys.
+# Transcription: whisper.cpp built from a pinned tag, with the small "tiny" model (about 31 MB, light on memory).
+# For better accuracy on a bigger plan use ggml-base-q5_1.bin (sha256 422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898).
+FROM debian:bookworm-slim AS whisper-build
+ARG WHISPER_MODEL=ggml-tiny-q5_1.bin
+ARG WHISPER_MODEL_SHA=818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake curl ca-certificates && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+RUN mkdir -p /out && ( \
+      curl -fsSL https://github.com/ggml-org/whisper.cpp/archive/refs/tags/b5907.tar.gz | tar xz --strip-components=1 \
+      && cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_OPENMP=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF \
+      && cmake --build build -j2 --target whisper-cli \
+      && cp build/bin/whisper-cli /out/whisper-cli \
+      && curl -fsSL -o /out/model.bin "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/${WHISPER_MODEL}" \
+      && echo "${WHISPER_MODEL_SHA}  /out/model.bin" | sha256sum -c - \
+    ) || (echo "whisper.cpp unavailable: voice transcription will be off" && rm -rf /out/*)
+
+# Text to speech: Piper with one stock British voice (about 60 MB).
+FROM debian:bookworm-slim AS piper
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN mkdir -p /out && ( \
+      curl -fsSL https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz | tar xz -C /out \
+      && mkdir -p /out/voice \
+      && curl -fsSL -o /out/voice/voice.onnx https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/alan/medium/en_GB-alan-medium.onnx \
+      && echo "149984ff0aedb53d9d5a0051f5ce5d0532bca5237d7a8f16ec624d4d98904dd1  /out/voice/voice.onnx" | sha256sum -c - \
+      && curl -fsSL -o /out/voice/voice.onnx.json https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/alan/medium/en_GB-alan-medium.onnx.json \
+    ) || (echo "piper unavailable: text to voice will be off" && rm -rf /out/*)
+
 FROM base AS runtime
 # ffmpeg turns audio files into WhatsApp voice notes.
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production DATA_DIR=/data PORT=3000
+COPY --from=whisper-build /out /opt/whisper
+COPY --from=piper /out /opt/piper
+ENV WHISPER_PATH=/opt/whisper/whisper-cli WHISPER_MODEL=/opt/whisper/model.bin PIPER_PATH=/opt/piper/piper/piper PIPER_MODEL=/opt/piper/voice/voice.onnx
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/dashboard/dist ./dashboard/dist

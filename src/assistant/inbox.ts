@@ -4,7 +4,7 @@ import type { ContactsDirectory } from "../whatsapp/contacts.js";
 import type { HistoryStore, StoredMessage } from "../whatsapp/history.js";
 import type { IncomingMessage } from "../whatsapp/transport.js";
 
-const MAX_AUDIO = 16 * 1_048_576;
+const MAX_AUDIO = 2 * 1_048_576; // about three minutes of a voice note
 const PER_CHAT = 5;
 /** Message types a person actually sent (not reactions, receipts or protocol noise). */
 const LABEL: Record<string, string> = {

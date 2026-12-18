@@ -1,4 +1,5 @@
 import type { AuthInfo, McpServer } from "@modelcontextprotocol/server";
+import { MAX_SPOKEN_CHARS } from "../media/tts.js";
 import { z } from "zod";
 import { safeFetch } from "../media/fetch-url.js";
 import { MediaError } from "../media/validate.js";
@@ -428,13 +429,14 @@ ${b.recipients.map((x) => `- ${x.name}`).join("\n")}`,
     "reply_in_conversation",
     {
       title: "Reply in a conversation",
-      description: "Sends one short reply to the contact of an active conversation (only to them), after a brief typing pause. One reply per incoming burst.",
-      inputSchema: z.object({ conversation_id: z.string().uuid(), text: z.string().min(1).max(1000) }),
+      description:
+        "Sends one short reply to the contact of an active conversation (only to them), after a brief typing pause. One reply per incoming burst. Set as_voice to answer with a spoken voice note (a built-in synthetic voice, not the owner's own voice) when the other person is using voice notes; if they ask whether it is a recording or a bot, do not deny it: end the conversation and tell the user.",
+      inputSchema: z.object({ conversation_id: z.string().uuid(), text: z.string().min(1).max(1000), as_voice: z.boolean().default(false) }),
       outputSchema: out({ status: z.string() }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    guarded<{ conversation_id: string; text: string }>("whatsapp:send", async ({ conversation_id, text }) => {
-      const r = await services.conversations.reply(conversation_id, text);
+    guarded<{ conversation_id: string; text: string; as_voice: boolean }>("whatsapp:send", async ({ conversation_id, text, as_voice }) => {
+      const r = await services.conversations.reply(conversation_id, text, as_voice);
       return result({ ...r }, undefined, r.status === "not_sent");
     }),
   );
@@ -683,6 +685,29 @@ ${b.recipients.map((x) => `- ${x.name}`).join("\n")}`,
         return result(mediaOut(m));
       } catch (e) {
         return mediaFailure(e);
+      }
+    }),
+  );
+
+  server.registerTool(
+    "create_voice_note",
+    {
+      title: "Turn text into a voice note",
+      description:
+        "Speaks the text with a built-in synthetic voice and returns an attachment ID. Then call prepare_message (or schedule_message) with attachment_ids [that id] and send_as voice_note. The voice is not the owner's own, so only use this when the user asked for a spoken message, and never claim it is a real recording. Up to 1000 characters.",
+      inputSchema: z.object({ text: z.string().min(1).max(MAX_SPOKEN_CHARS) }),
+      outputSchema: out({ attachment_id: z.string() }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    guarded<{ text: string }>("media:upload", async ({ text }) => {
+      if (!services.speak) return result({ error: "Text to voice is not set up on this server." }, "Text to voice is not set up on this server.", true);
+      try {
+        const slug = text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "message";
+        const m = await services.mediaStore.save(await services.speak(text), `voice-${slug}.ogg`, "upload");
+        services.audit.record(actor, "media.create_voice", m.id, { size: m.size, chars: text.length });
+        return result(mediaOut(m));
+      } catch (e) {
+        return mediaFailure(e instanceof MediaError ? e : new MediaError("Could not make the voice note", "invalid"));
       }
     }),
   );

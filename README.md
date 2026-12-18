@@ -148,6 +148,17 @@ With history storage on (Settings; encrypted, deleted after the retention period
 
 Save a list ("save Mum, Dad and Tolu as family") or a template, then "send the reminder template to family"; bulk sends still need your confirmation in the dashboard. In apps that support MCP prompts there are ready-made commands: daily brief, draft my replies, follow-ups due and end of day.
 
+### Polls
+
+"Ask the choir group: service at 8am or 10am?" sends a WhatsApp poll (2 to 12 options, one or several choices). Polls can be scheduled like any message, including repeating ones. Ask who voted for what, or have the results posted to the same chat at a time you choose. Votes are read on this server, so only polls sent by this agent can be read. See the **Polls** tab.
+
+### Voice
+
+- **Text to voice note:** Claude can speak text with a built-in synthetic voice (Piper) and send or schedule it as a voice note. It is not your own voice and is never presented as a real recording.
+- **Voice replies:** in an automated chat Claude can answer a voice note with a voice note.
+- **Transcription:** incoming voice notes in one-to-one chats and automated chats become text (whisper.cpp). Switch it off under **Settings > Voice notes** if memory is tight. Clips over about three minutes are skipped, and nothing runs when less than `WHISPER_MIN_FREE_MB` (default 400) of memory is free.
+- The Docker image bundles Whisper (tiny model) and one Piper voice. If a download fails during the build, that feature is simply off. Settings: `WHISPER_PATH`, `WHISPER_MODEL`, `WHISPER_LANGUAGE`, `PIPER_PATH`, `PIPER_MODEL`.
+
 ### Sending files from Claude
 
 - **On the server's PC:** only the `Documents/WhatsApp Outbox` folder can be sent from (change with `OUTBOX_DIR`). Claude Code can copy a file there when you ask it to send one.

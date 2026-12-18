@@ -226,8 +226,8 @@ export class BaileysTransport implements WaTransport {
     };
   }
 
-  async setTyping(jid: string, on: boolean): Promise<void> {
-    await this.sock?.sendPresenceUpdate(on ? "composing" : "paused", jid);
+  async setTyping(jid: string, on: boolean, mode: "composing" | "recording" = "composing"): Promise<void> {
+    await this.sock?.sendPresenceUpdate(on ? mode : "paused", jid);
   }
 
   sendText(jid: string, text: string, opts?: SendOptions): Promise<SendResult> {
@@ -259,7 +259,7 @@ export class BaileysTransport implements WaTransport {
       image: { image: m.data, caption: m.caption, mimetype: m.mime },
       video: { video: m.data, caption: m.caption, mimetype: m.mime },
       audio: { audio: m.data, mimetype: m.mime },
-      voice_note: { audio: m.data, ptt: true, mimetype: "audio/ogg; codecs=opus" },
+      voice_note: { audio: m.data, ptt: true, mimetype: "audio/ogg; codecs=opus", ...(m.waveform ? { waveform: m.waveform } : {}) },
       document: { document: m.data, fileName: m.fileName, mimetype: m.mime, caption: m.caption },
     }[m.kind];
     return this.send(jid, content, opts);

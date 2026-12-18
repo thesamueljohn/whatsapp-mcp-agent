@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, fmtTime } from "../api";
 import { Card, useAction, usePoll } from "../ui";
 
-interface S { historySyncEnabled: boolean; messageRetentionDays: number; mediaRetentionHours: number; sendingDisabled: boolean; requireApproval: boolean; maxSendsPerHour: number; maxBatchSize: number; maxBulkPerDay: number; defaultRegion: string }
+interface S { historySyncEnabled: boolean; messageRetentionDays: number; mediaRetentionHours: number; sendingDisabled: boolean; requireApproval: boolean; maxSendsPerHour: number; maxBatchSize: number; maxBulkPerDay: number; defaultRegion: string; voiceTranscription: boolean }
 interface Client { clientId: string; name: string; grantedAt: number; scopes: string[] }
 interface Audit { id: number; ts: number; actor: string; action: string; target: string | null }
 
@@ -53,6 +53,13 @@ export function Settings({ notify, onChange }: { notify: (m: string, bad?: boole
         {num("mediaRetentionHours", "Keep uploaded files for (hours)", 1, 168)}
       </Card>
 
+      <Card title="Voice notes">
+        <label className="flex items-start gap-3">
+          <input type="checkbox" className="mt-1 size-5" checked={form.voiceTranscription} onChange={(e) => setForm({ ...form, voiceTranscription: e.target.checked })} />
+          <span>Turn incoming voice notes into text on this server. Uses some memory for a few seconds per note. Turn it off if the server runs short of memory.</span>
+        </label>
+      </Card>
+
       <Card title="Limits">
         {num("maxSendsPerHour", "Maximum messages sent per hour", 1, 200)}
         {num("maxBatchSize", "Maximum recipients per bulk message", 1, 200)}
@@ -64,7 +71,7 @@ export function Settings({ notify, onChange }: { notify: (m: string, bad?: boole
       </Card>
 
       <div className="flex flex-wrap gap-2">
-        <button className="btn" disabled={busy} onClick={() => save({ historySyncEnabled: form.historySyncEnabled, messageRetentionDays: form.messageRetentionDays, mediaRetentionHours: form.mediaRetentionHours, maxSendsPerHour: form.maxSendsPerHour, maxBatchSize: form.maxBatchSize, maxBulkPerDay: form.maxBulkPerDay, defaultRegion: form.defaultRegion }, "Settings saved")}>Save settings</button>
+        <button className="btn" disabled={busy} onClick={() => save({ historySyncEnabled: form.historySyncEnabled, messageRetentionDays: form.messageRetentionDays, mediaRetentionHours: form.mediaRetentionHours, maxSendsPerHour: form.maxSendsPerHour, maxBatchSize: form.maxBatchSize, maxBulkPerDay: form.maxBulkPerDay, defaultRegion: form.defaultRegion, voiceTranscription: form.voiceTranscription }, "Settings saved")}>Save settings</button>
         {settings.data?.historySyncEnabled && !form.historySyncEnabled && (
           <button className="btn-bad" disabled={busy} onClick={() => save({ historySyncEnabled: false, purgeHistory: true }, "History disabled and deleted")}>Turn off and delete stored messages</button>
         )}

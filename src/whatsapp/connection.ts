@@ -172,8 +172,8 @@ export class ConnectionManager extends EventEmitter {
   }
 
   /** Best effort: shows or clears the "typing..." indicator. */
-  async setTyping(jid: string, on: boolean): Promise<void> {
-    if (this.state === "CONNECTED") await this.transport.setTyping?.(jid, on).catch(() => undefined);
+  async setTyping(jid: string, on: boolean, mode?: "composing" | "recording"): Promise<void> {
+    if (this.state === "CONNECTED") await this.transport.setTyping?.(jid, on, mode).catch(() => undefined);
   }
 
   async sendPoll(jid: string, poll: PollPayload, opts?: SendOptions): Promise<SendResult> {

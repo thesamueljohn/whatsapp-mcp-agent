@@ -58,6 +58,8 @@ export interface MediaPayload {
   mime: string;
   fileName: string;
   caption?: string;
+  /** Voice notes only: the loudness bars WhatsApp draws. */
+  waveform?: Uint8Array;
 }
 
 export interface SendOptions {
@@ -72,7 +74,7 @@ export interface WaTransport {
   sendText(jid: string, text: string, opts?: SendOptions): Promise<SendResult>;
   sendMedia(jid: string, media: MediaPayload, opts?: SendOptions): Promise<SendResult>;
   sendPoll(jid: string, poll: PollPayload, opts?: SendOptions): Promise<SendResult>;
-  setTyping?(jid: string, on: boolean): Promise<void>;
+  setTyping?(jid: string, on: boolean, mode?: "composing" | "recording"): Promise<void>;
   /** Reads a vote on a poll we sent. Returns the voter and the chosen options (hex SHA-256 of each option text). */
   decryptPollVote?(a: { creation: Uint8Array; pollId: string; creatorJids: string[]; voterJids: string[]; enc: { encPayload: Uint8Array; encIv: Uint8Array } }): { voter: string; selected: string[] } | undefined;
   /** Deletes all stored credentials/keys. Only valid while stopped. */

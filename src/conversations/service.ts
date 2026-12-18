@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import type { MessagingService } from "../approvals/messaging.js";
 import type { AuditLog } from "../database/audit.js";
 import type { Db } from "../database/db.js";
+import type { MediaStore } from "../media/store.js";
 import type { Transcriber } from "../media/transcribe.js";
+import { MAX_SPOKEN_CHARS, type Synthesizer } from "../media/tts.js";
 import type { SettingsRepo } from "../database/settings.js";
 import type { Cipher } from "../security/crypto.js";
 import type { ConnectionManager } from "../whatsapp/connection.js";
@@ -54,6 +56,9 @@ export interface ConversationDeps {
   cipher: Cipher;
   /** Absent when no local speech model is installed. */
   transcribe?: Transcriber;
+  /** Absent when no voice is installed; voice replies are then refused. */
+  speak?: Synthesizer;
+  mediaStore?: MediaStore;
   now?: () => number;
   /** Injected by tests; production waits like a person typing. */
   sleep?: (ms: number) => Promise<void>;
@@ -63,7 +68,7 @@ const SETTLE_MS = 6_000; // let a burst of messages finish before answering
 const POLL_MS = 1_000;
 const MAX_ACTIVE = 5;
 const ECHO_WINDOW_MS = 2 * 60_000;
-const MAX_BYTES = { audio: 16 * 1_048_576, image: 5 * 1_048_576 };
+const MAX_BYTES = { audio: 2 * 1_048_576, image: 5 * 1_048_576 };
 const MAX_HELD_IMAGES = 10;
 
 const imageMime = (b: Buffer): string | undefined => {
@@ -180,13 +185,15 @@ export class ConversationService {
   }
 
   /** Sends one reply, only to this conversation's contact. */
-  async reply(id: string, text: string): Promise<{ status: "sent"; turnsLeft: number } | { status: "not_sent"; reason: string }> {
+  async reply(id: string, text: string, voice = false): Promise<{ status: "sent"; turnsLeft: number } | { status: "not_sent"; reason: string }> {
     this.expire();
     const body = text.trim();
     const r = this.row(id);
     if (!r) return { status: "not_sent", reason: "conversation not found" };
     if (r.status !== "ACTIVE") return { status: "not_sent", reason: r.end_reason ?? "conversation is not active" };
     if (!body) return { status: "not_sent", reason: "text is required" };
+    if (voice && (!this.d.speak || !this.d.mediaStore)) return { status: "not_sent", reason: "text to voice is not set up on this server; reply in text" };
+    if (voice && body.length > MAX_SPOKEN_CHARS) return { status: "not_sent", reason: `a voice reply can be at most ${MAX_SPOKEN_CHARS} characters` };
     // The conversation stays open at the cap so their last answer can still be read.
     if (r.turns >= r.max_turns) return { status: "not_sent", reason: "message limit reached; read any last reply, then end the conversation" };
     const lastMessage = this.d.db.prepare("SELECT from_me, seq FROM conversation_messages WHERE conversation_id = ? ORDER BY seq DESC LIMIT 1").get(id) as
@@ -195,13 +202,13 @@ export class ConversationService {
     if (lastMessage?.from_me) return { status: "not_sent", reason: "wait for their reply before writing again" };
     if (lastMessage && lastMessage.seq > r.seen_seq) return { status: "not_sent", reason: "they wrote something new; call wait_for_reply first" };
 
-    await this.d.connection.setTyping(r.jid, true);
-    await this.sleep(Math.min(2_000 + body.length * 40, 12_000));
+    await this.d.connection.setTyping(r.jid, true, voice ? "recording" : "composing");
+    await this.sleep(voice ? Math.min(3_000 + body.length * 60, 15_000) : Math.min(2_000 + body.length * 40, 12_000));
     await this.d.connection.setTyping(r.jid, false);
     // Re-check: the owner may have taken over, or they may have written, while we were "typing".
     const current = this.row(id)!;
     if (current.status !== "ACTIVE") return { status: "not_sent", reason: current.end_reason ?? "conversation is not active" };
-    const sent = await this.deliver(id, body);
+    const sent = await this.deliver(id, body, voice);
     if (sent !== "sent") return { status: "not_sent", reason: sent };
     const after = this.row(id)!;
     return { status: "sent", turnsLeft: after.max_turns - after.turns };
@@ -295,15 +302,23 @@ export class ConversationService {
     );
   }
 
-  private async deliver(id: string, text: string): Promise<"sent" | string> {
+  private async deliver(id: string, text: string, voice = false): Promise<"sent" | string> {
     const r = this.row(id)!;
     const actor = `conversation:${id}`;
-    const p = this.d.messaging.prepare({ recipientJid: r.jid, text }, actor);
+    let attachmentId: string | undefined;
+    if (voice) {
+      try {
+        attachmentId = (await this.d.mediaStore!.save(await this.d.speak!(text), "voice-note.ogg", "upload")).id;
+      } catch {
+        return "could not make the voice note; reply in text";
+      }
+    }
+    const p = this.d.messaging.prepare(attachmentId ? { recipientJid: r.jid, attachmentIds: [attachmentId], sendAs: "voice_note" } : { recipientJid: r.jid, text }, actor);
     if (p.status !== "prepared") return p.status === "invalid" ? p.error : p.status;
     if (p.draft.status === "AWAITING_APPROVAL") this.d.messaging.approve(p.draft.draftId, `${r.approved_by ?? "owner"} via ${actor}`);
     const res = await this.d.messaging.send(p.draft.draftId, actor, `${actor}:${r.turns + 1}:${p.draft.draftId}`);
     if (res.status === "SUBMITTED" || res.status === "DELIVERED" || res.status === "READ") {
-      this.store(id, res.waMessageId, true, text, this.now());
+      this.store(id, res.waMessageId, true, voice ? `[voice note] ${text}` : text, this.now());
       this.d.db.prepare("UPDATE conversations SET turns = turns + 1 WHERE id = ?").run(id);
       return "sent";
     }

@@ -11,6 +11,8 @@ export interface AppSettings {
   maxBatchSize: number;
   maxBulkPerDay: number;
   defaultRegion: string;
+  /** Turn incoming voice notes into text on this server. */
+  voiceTranscription: boolean;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -23,6 +25,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   maxBatchSize: 50,
   maxBulkPerDay: 100,
   defaultRegion: "NG",
+  voiceTranscription: true,
 };
 
 export class SettingsRepo {

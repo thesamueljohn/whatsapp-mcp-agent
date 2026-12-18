@@ -13,18 +13,21 @@ export type Transcriber = (audio: Buffer) => Promise<string>;
 const MAX_SECONDS = 600;
 
 /** Returns undefined unless ffmpeg, whisper.cpp's CLI and a model file are all present. */
-export function whisperTranscriber(o: { ffmpeg: string; whisper: string; model: string; language: string; workDir: string }): Transcriber | undefined {
+export function whisperTranscriber(o: { ffmpeg: string; whisper: string; model: string; language: string; workDir: string; minFreeBytes?: number }): Transcriber | undefined {
   const works = (cmd: string, arg: string) => spawnSync(cmd, [arg], { stdio: "ignore", timeout: 20_000 }).status === 0;
   if (!existsSync(o.model) || !works(o.ffmpeg, "-version") || !works(o.whisper, "--help")) return undefined;
 
   const transcribe = async (audio: Buffer): Promise<string> => {
+    // A model that does not fit would take the whole server down with it, so check first.
+    const free = process.availableMemory?.();
+    if (o.minFreeBytes && free !== undefined && free < o.minFreeBytes) throw new Error("not enough free memory to transcribe");
     const dir = await mkdtemp(join(o.workDir, "stt-"));
     try {
       const input = join(dir, "in");
       const wav = join(dir, "in.wav");
       await writeFile(input, audio, { mode: 0o600 });
       await run(o.ffmpeg, ["-nostdin", "-v", "error", "-protocol_whitelist", "file", "-i", input, "-vn", "-t", String(MAX_SECONDS), "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav], { timeout: 60_000 });
-      const { stdout } = await run(o.whisper, ["-m", o.model, "-f", wav, "-l", o.language, "-nt", "-np"], { timeout: 15 * 60_000, maxBuffer: 1_048_576 });
+      const { stdout } = await run(o.whisper, ["-m", o.model, "-f", wav, "-l", o.language, "-t", "2", "-nt", "-np"], { timeout: 15 * 60_000, maxBuffer: 1_048_576 });
       return stdout.replace(/\s+/g, " ").trim();
     } finally {
       await rm(dir, { recursive: true, force: true });

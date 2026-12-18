@@ -16,14 +16,15 @@ import { MediaStore, UploadSessions } from "./media/store.js";
 import type { MediaResolver } from "./media/types.js";
 import { Cipher } from "./security/crypto.js";
 import { createSqliteAuthState } from "./whatsapp/auth-store.js";
-import { ffmpegVoiceConverter } from "./media/voice.js";
+import { ffmpegVoiceConverter, ffmpegWaveform } from "./media/voice.js";
+import { piperSynthesizer, type Synthesizer } from "./media/tts.js";
 import { AssistantService } from "./assistant/followups.js";
 import { SavedItems } from "./assistant/saved.js";
 import { InboxService } from "./assistant/inbox.js";
 import { PollService } from "./polls/service.js";
 import { SentStore } from "./whatsapp/sent-store.js";
 import { Outbox } from "./media/outbox.js";
-import { whisperTranscriber } from "./media/transcribe.js";
+import { whisperTranscriber, type Transcriber } from "./media/transcribe.js";
 import { Scheduler } from "./jobs/scheduler.js";
 import { BatchService } from "./batches/service.js";
 import { ConversationService } from "./conversations/service.js";
@@ -52,6 +53,7 @@ export interface Services {
   inbox: InboxService;
   assistant: AssistantService;
   polls: PollService;
+  speak?: Synthesizer;
   sentStore: SentStore;
   saved: SavedItems;
   messaging: MessagingService;
@@ -90,17 +92,21 @@ export function createServices(env: Env, logger: Logger, overrides: { db?: Db; t
   const media: MediaResolver = overrides.media ?? mediaStore;
   const toVoiceNote = ffmpegVoiceConverter(env.FFMPEG_PATH, env.DATA_DIR);
   const polls = new PollService({ db, audit, sent: sentStore, directory, transport, onError: (err) => logger.warn({ err }, "poll vote failed") });
-  const messaging = new MessagingService({ db, audit, settings, directory, connection, media, toVoiceNote, publicBaseUrl: env.PUBLIC_BASE_URL, sent: sentStore, polls });
+  const waveform = toVoiceNote ? ffmpegWaveform(env.FFMPEG_PATH, env.DATA_DIR) : undefined;
+  const messaging = new MessagingService({ db, audit, settings, directory, connection, media, toVoiceNote, waveform, publicBaseUrl: env.PUBLIC_BASE_URL, sent: sentStore, polls });
   const scheduler = new Scheduler({ db, audit, settings, messaging, mediaStore, connection, polls });
   const assistant = new AssistantService({ db, cipher, audit, directory, messaging, scheduler });
   const saved = new SavedItems({ db, directory });
   const batches = new BatchService({ db, audit, settings, directory, messaging, mediaStore, connection, publicBaseUrl: env.PUBLIC_BASE_URL });
   const transcribe = whisperTranscriber({
-    ffmpeg: env.FFMPEG_PATH, whisper: env.WHISPER_PATH, model: env.WHISPER_MODEL || join(env.DATA_DIR, "whisper", "ggml-base.bin"), language: env.WHISPER_LANGUAGE, workDir: env.DATA_DIR,
+    ffmpeg: env.FFMPEG_PATH, whisper: env.WHISPER_PATH, model: env.WHISPER_MODEL || join(env.DATA_DIR, "whisper", "ggml-base.bin"), language: env.WHISPER_LANGUAGE, workDir: env.DATA_DIR, minFreeBytes: env.WHISPER_MIN_FREE_MB * 1_048_576,
   });
-  logger.info({ voiceTranscription: transcribe !== undefined }, "voice note transcription");
-  const conversations = new ConversationService({ db, audit, settings, directory, messaging, connection, cipher, transcribe });
-  const inbox = new InboxService({ history, directory, settings, transcribe, onError: (err) => logger.warn({ err }, "voice note transcription failed") });
+  const speak = piperSynthesizer({ piper: env.PIPER_PATH, model: env.PIPER_MODEL || join(env.DATA_DIR, "tts", "voice.onnx"), workDir: env.DATA_DIR, toVoiceNote });
+  logger.info({ voiceTranscription: transcribe !== undefined, textToSpeech: speak !== undefined }, "voice features");
+  // The owner can switch transcription off in Settings; the work is then skipped rather than queued.
+  const transcribeIfOn: Transcriber | undefined = transcribe && ((audio) => (settings.get("voiceTranscription") ? transcribe(audio) : Promise.resolve("")));
+  const conversations = new ConversationService({ db, audit, settings, directory, messaging, connection, cipher, transcribe: transcribeIfOn, speak, mediaStore });
+  const inbox = new InboxService({ history, directory, settings, transcribe: transcribeIfOn, onError: (err) => logger.warn({ err }, "voice note transcription failed") });
   bindEvents(connection, {
     directory, history, settings, logger,
     onAck: (e) => messaging.handleAck(e),
@@ -116,5 +122,5 @@ export function createServices(env: Env, logger: Logger, overrides: { db?: Db; t
   const owner = new OwnerAuth(db, cipher, audit, { publicBaseUrl: env.PUBLIC_BASE_URL, setupToken: env.OWNER_SETUP_TOKEN, masterKeyB64: env.DATA_ENCRYPTION_KEY });
   const provider = createOidcProvider({ issuer: env.PUBLIC_BASE_URL, mcpUrl, cimdAllowedHosts: env.CIMD_ALLOWED_HOSTS, masterKeyB64: env.DATA_ENCRYPTION_KEY, db, cipher });
   const verifier = createTokenVerifier(provider, mcpUrl);
-  return { env, db, cipher, settings, audit, directory, history, transport, connection, media, mediaStore, uploads, outbox, inbox, assistant, saved, polls, sentStore, messaging, scheduler, batches, conversations, owner, provider, verifier, mcpUrl };
+  return { env, db, cipher, settings, audit, directory, history, transport, connection, media, mediaStore, uploads, outbox, inbox, assistant, saved, polls, speak, sentStore, messaging, scheduler, batches, conversations, owner, provider, verifier, mcpUrl };
 }

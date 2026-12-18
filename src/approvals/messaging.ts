@@ -1,4 +1,4 @@
-import { isOpusOgg, type VoiceConverter } from "../media/voice.js";
+import { isOpusOgg, type VoiceConverter, type WaveformMaker } from "../media/voice.js";
 import { randomUUID } from "node:crypto";
 import type { Db } from "../database/db.js";
 import type { AuditLog } from "../database/audit.js";
@@ -115,6 +115,7 @@ export interface MessagingDeps {
   sendTimeoutMs?: number;
   /** Absent when ffmpeg is not installed; only OGG/Opus files can then be voice notes. */
   toVoiceNote?: VoiceConverter;
+  waveform?: WaveformMaker;
   /** Keeps a copy of what was sent, and records polls so their votes can be read. */
   sent?: SentStore;
   polls?: { register(p: { id: string; chatJid: string; draftId?: string; poll: PollDef }): void };
@@ -320,6 +321,9 @@ export class MessagingService {
       }
     }
 
+    // Cosmetic: the bars WhatsApp draws. Never blocks a send.
+    const waveform = r0.send_kind === "voice_note" && media ? await this.d.waveform?.(media).catch(() => undefined) : undefined;
+
     // Atomically: consume exactly one valid approval bound to the current content hash, claim the draft.
     const claimed = db.transaction((): boolean => {
       const r = db.prepare("SELECT * FROM drafts WHERE id = ?").get(draftId) as DraftRow;
@@ -346,7 +350,7 @@ export class MessagingService {
           ? this.d.connection.sendPoll(r0.recipient_jid, JSON.parse(r0.poll!) as PollDef, opts)
           : r0.message_type === "text"
           ? this.d.connection.sendText(r0.recipient_jid, r0.text!, opts)
-          : this.d.connection.sendMedia(r0.recipient_jid, { kind: (r0.send_kind as MediaKind | null) ?? (r0.message_type as "image" | "document"), data: media!, mime: mediaInfo!.mime, fileName: mediaInfo!.originalName, caption: r0.caption ?? undefined }, opts);
+          : this.d.connection.sendMedia(r0.recipient_jid, { kind: (r0.send_kind as MediaKind | null) ?? (r0.message_type as "image" | "document"), data: media!, mime: mediaInfo!.mime, fileName: mediaInfo!.originalName, caption: r0.caption ?? undefined, waveform }, opts);
       const res = await this.withTimeout(call);
       const now = Date.now();
       db.transaction(() => {

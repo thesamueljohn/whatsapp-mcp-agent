@@ -25,6 +25,11 @@ const schema = z.object({
   WHISPER_LANGUAGE: z.string().regex(/^([a-z]{2}|auto)$/).default("en"),
   /** The only folder on this PC files can be sent from. Defaults to Documents/WhatsApp Outbox. */
   OUTBOX_DIR: z.string().min(1).optional(),
+  /** Text to speech (Piper). Off unless the program and a voice file exist. */
+  PIPER_PATH: z.string().min(1).default("piper"),
+  PIPER_MODEL: z.string().optional(),
+  /** Transcription is skipped, not attempted, when less memory than this is free. */
+  WHISPER_MIN_FREE_MB: z.coerce.number().int().min(0).max(4096).default(400),
   MAX_UPLOAD_MB: z.coerce.number().min(1).max(64).default(16),
   /** Local UI development only: replaces WhatsApp with a fake transport. Refused in production. */
   DEV_MOCK_WHATSAPP: z.enum(["0", "1"]).default("0"),
