@@ -5,6 +5,7 @@ import { migrate } from "../src/database/migrate.js";
 import { Cipher } from "../src/security/crypto.js";
 import type {
   MediaPayload,
+  PollPayload,
   SendOptions,
   SendResult,
   TransportEvent,
@@ -25,7 +26,7 @@ export class MockTransport implements WaTransport {
   starts = 0;
   stops = 0;
   cleared = 0;
-  sent: { jid: string; text?: string; media?: MediaPayload }[] = [];
+  sent: { jid: string; text?: string; media?: MediaPayload; poll?: PollPayload }[] = [];
   session = true;
   failSend?: Error;
   startError?: Error;
@@ -46,6 +47,11 @@ export class MockTransport implements WaTransport {
     if (this.failSend) throw this.failSend;
     this.sent.push({ jid, text });
     return { waMessageId: `wa${this.sent.length}`, timestamp: Date.now() };
+  }
+  async sendPoll(jid: string, poll: PollPayload): Promise<SendResult> {
+    if (this.failSend) throw this.failSend;
+    this.sent.push({ jid, poll });
+    return { waMessageId: `wa${this.sent.length}`, timestamp: Date.now(), raw: new TextEncoder().encode(JSON.stringify(poll)) };
   }
   async sendMedia(jid: string, media: MediaPayload): Promise<SendResult> {
     if (this.failSend) throw this.failSend;

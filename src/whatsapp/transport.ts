@@ -23,6 +23,8 @@ export interface IncomingMessage {
   ts: number; // ms epoch
   type: string;
   text?: string;
+  /** A vote on one of our polls, still encrypted. Only live messages carry it. */
+  pollVote?: { pollId: string; enc: { encPayload: Uint8Array; encIv: Uint8Array }; creatorJids: string[]; voterJids: string[] };
   /** Present on live voice notes/audio and images. Nothing is downloaded unless `load` is called. */
   media?: { kind: "audio" | "image"; size: number; load: () => Promise<Buffer> };
 }
@@ -44,7 +46,11 @@ export type TransportListener = (event: TransportEvent) => void;
 export interface SendResult {
   waMessageId: string;
   timestamp: number; // ms epoch
+  /** The message as sent (encoded), kept so it can be re-sent on request and poll votes can be read. */
+  raw?: Uint8Array;
 }
+
+export interface PollPayload { question: string; options: string[]; multiple: boolean }
 
 export interface MediaPayload {
   kind: "image" | "document" | "audio" | "video" | "voice_note";
@@ -65,7 +71,10 @@ export interface WaTransport {
   requestPairingCode(phoneE164Digits: string): Promise<string>;
   sendText(jid: string, text: string, opts?: SendOptions): Promise<SendResult>;
   sendMedia(jid: string, media: MediaPayload, opts?: SendOptions): Promise<SendResult>;
+  sendPoll(jid: string, poll: PollPayload, opts?: SendOptions): Promise<SendResult>;
   setTyping?(jid: string, on: boolean): Promise<void>;
+  /** Reads a vote on a poll we sent. Returns the voter and the chosen options (hex SHA-256 of each option text). */
+  decryptPollVote?(a: { creation: Uint8Array; pollId: string; creatorJids: string[]; voterJids: string[]; enc: { encPayload: Uint8Array; encIv: Uint8Array } }): { voter: string; selected: string[] } | undefined;
   /** Deletes all stored credentials/keys. Only valid while stopped. */
   clearSession(): Promise<void>;
   hasSession(): boolean;

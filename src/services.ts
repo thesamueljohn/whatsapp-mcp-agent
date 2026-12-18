@@ -20,6 +20,8 @@ import { ffmpegVoiceConverter } from "./media/voice.js";
 import { AssistantService } from "./assistant/followups.js";
 import { SavedItems } from "./assistant/saved.js";
 import { InboxService } from "./assistant/inbox.js";
+import { PollService } from "./polls/service.js";
+import { SentStore } from "./whatsapp/sent-store.js";
 import { Outbox } from "./media/outbox.js";
 import { whisperTranscriber } from "./media/transcribe.js";
 import { Scheduler } from "./jobs/scheduler.js";
@@ -49,6 +51,8 @@ export interface Services {
   outbox: Outbox;
   inbox: InboxService;
   assistant: AssistantService;
+  polls: PollService;
+  sentStore: SentStore;
   saved: SavedItems;
   messaging: MessagingService;
   scheduler: Scheduler;
@@ -69,6 +73,7 @@ export function createServices(env: Env, logger: Logger, overrides: { db?: Db; t
   const audit = new AuditLog(db);
   const directory = new ContactsDirectory(db, () => settings.get("defaultRegion") as "NG");
   const history = new HistoryStore(db, cipher);
+  const sentStore = new SentStore(db, cipher);
   const transport =
     overrides.transport ??
     (env.DEV_MOCK_WHATSAPP === "1" ? new DevTransport() : new BaileysTransport({
@@ -76,6 +81,7 @@ export function createServices(env: Env, logger: Logger, overrides: { db?: Db; t
       logger,
       syncHistory: () => settings.get("historySyncEnabled"),
       needsContactNames: () => !directory.hasSavedNames(),
+      getSent: (id) => sentStore.get(id),
     }));
   const connection = new ConnectionManager(transport, logger);
   const mediaStore = new MediaStore(db, cipher, env.DATA_DIR, { maxBytes: env.MAX_UPLOAD_MB * 1_048_576, ttlMs: () => settings.get("mediaRetentionHours") * 3_600_000 });
@@ -83,8 +89,9 @@ export function createServices(env: Env, logger: Logger, overrides: { db?: Db; t
   const outbox = new Outbox(resolve(env.OUTBOX_DIR ?? join(homedir(), "Documents", "WhatsApp Outbox")), env.MAX_UPLOAD_MB * 1_048_576);
   const media: MediaResolver = overrides.media ?? mediaStore;
   const toVoiceNote = ffmpegVoiceConverter(env.FFMPEG_PATH, env.DATA_DIR);
-  const messaging = new MessagingService({ db, audit, settings, directory, connection, media, toVoiceNote, publicBaseUrl: env.PUBLIC_BASE_URL });
-  const scheduler = new Scheduler({ db, audit, settings, messaging, mediaStore, connection });
+  const polls = new PollService({ db, audit, sent: sentStore, directory, transport, onError: (err) => logger.warn({ err }, "poll vote failed") });
+  const messaging = new MessagingService({ db, audit, settings, directory, connection, media, toVoiceNote, publicBaseUrl: env.PUBLIC_BASE_URL, sent: sentStore, polls });
+  const scheduler = new Scheduler({ db, audit, settings, messaging, mediaStore, connection, polls });
   const assistant = new AssistantService({ db, cipher, audit, directory, messaging, scheduler });
   const saved = new SavedItems({ db, directory });
   const batches = new BatchService({ db, audit, settings, directory, messaging, mediaStore, connection, publicBaseUrl: env.PUBLIC_BASE_URL });
@@ -102,11 +109,12 @@ export function createServices(env: Env, logger: Logger, overrides: { db?: Db; t
       batches.handleIncoming(m);
       conversations.handleIncoming(m);
       inbox.handleIncoming(m);
+      polls.handleIncoming(m);
     },
   });
   const mcpUrl = `${env.PUBLIC_BASE_URL}/mcp`;
   const owner = new OwnerAuth(db, cipher, audit, { publicBaseUrl: env.PUBLIC_BASE_URL, setupToken: env.OWNER_SETUP_TOKEN, masterKeyB64: env.DATA_ENCRYPTION_KEY });
   const provider = createOidcProvider({ issuer: env.PUBLIC_BASE_URL, mcpUrl, cimdAllowedHosts: env.CIMD_ALLOWED_HOSTS, masterKeyB64: env.DATA_ENCRYPTION_KEY, db, cipher });
   const verifier = createTokenVerifier(provider, mcpUrl);
-  return { env, db, cipher, settings, audit, directory, history, transport, connection, media, mediaStore, uploads, outbox, inbox, assistant, saved, messaging, scheduler, batches, conversations, owner, provider, verifier, mcpUrl };
+  return { env, db, cipher, settings, audit, directory, history, transport, connection, media, mediaStore, uploads, outbox, inbox, assistant, saved, polls, sentStore, messaging, scheduler, batches, conversations, owner, provider, verifier, mcpUrl };
 }

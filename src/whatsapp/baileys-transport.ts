@@ -2,7 +2,9 @@ import makeWASocket, {
   ALL_WA_PATCH_NAMES,
   Browsers,
   DisconnectReason,
+  decryptPollVote,
   downloadMediaMessage,
+  jidNormalizedUser,
   getContentType,
   normalizeMessageContent,
   makeCacheableSignalKeyStore,
@@ -16,6 +18,7 @@ import type {
   CloseReason,
   IncomingMessage,
   MediaPayload,
+  PollPayload,
   SendOptions,
   SendResult,
   TransportListener,
@@ -45,6 +48,18 @@ function incomingMedia(m: WAMessage, download: () => Promise<Buffer>): IncomingM
   return { kind, size: Number(part.fileLength ?? 0), load: download };
 }
 
+/** The pieces needed to read a vote. WhatsApp may name people by phone number or by LID, so every form is offered. */
+function pollVoteOf(m: WAMessage, me: { id?: string; lid?: string } | undefined): IncomingMessage["pollVote"] {
+  const update = normalizeMessageContent(m.message)?.pollUpdateMessage;
+  const vote = update?.vote;
+  const pollId = update?.pollCreationMessageKey?.id;
+  if (!vote?.encPayload || !vote.encIv || !pollId) return undefined;
+  const forms = (...ids: (string | null | undefined)[]) => [...new Set(ids.filter((x): x is string => !!x).map((x) => jidNormalizedUser(x)))];
+  const mine = forms(me?.id, me?.lid);
+  const voterJids = m.key.fromMe ? mine : forms(m.key.participant, m.key.participantAlt, m.key.remoteJid, m.key.remoteJidAlt);
+  return { pollId, enc: { encPayload: vote.encPayload, encIv: vote.encIv }, creatorJids: mine, voterJids };
+}
+
 function mapClose(code: number | undefined): CloseReason {
   switch (code) {
     case DisconnectReason.loggedOut:
@@ -69,6 +84,8 @@ export interface BaileysTransportOptions {
   syncHistory: () => boolean;
   /** True while no address-book (saved) contact names are known yet; triggers a one-off app-state resync. */
   needsContactNames?: () => boolean;
+  /** Returns a message we sent earlier (encoded), when WhatsApp asks for it again. */
+  getSent?: (waMessageId: string) => Uint8Array | undefined;
 }
 
 export class BaileysTransport implements WaTransport {
@@ -90,6 +107,10 @@ export class BaileysTransport implements WaTransport {
       browser: Browsers.appropriate("WhatsApp Agent"),
       syncFullHistory: false,
       markOnlineOnConnect: false,
+      getMessage: async (key) => {
+        const raw = key.id ? this.opts.getSent?.(key.id) : undefined;
+        return raw ? proto.Message.decode(raw) : undefined;
+      },
       // History sync is what delivers LID mappings and the address-book app state (saved contact names).
       // Message bodies from it are still discarded unless the owner enabled history storage (see events.ts).
       shouldSyncHistoryMessage: ({ syncType }) => syncType !== proto.HistorySync.HistorySyncType.FULL || this.opts.syncHistory(),
@@ -159,7 +180,7 @@ export class BaileysTransport implements WaTransport {
         const m = toIncoming(raw);
         if (!m) return [];
         const media = incomingMedia(raw, () => downloadMediaMessage(raw, "buffer", {}, { logger: log, reuploadRequest: sock.updateMediaMessage }));
-        return [{ ...m, media }];
+        return [{ ...m, media, pollVote: pollVoteOf(raw, sock.user) }];
       });
       if (msgs.length) listener({ type: "messages", messages: msgs, history: false });
     });
@@ -198,7 +219,11 @@ export class BaileysTransport implements WaTransport {
     const quoted = opts?.quotedMessageId ? { quoted: { key: { remoteJid: jid, id: opts.quotedMessageId }, message: {} } as WAMessage } : undefined;
     const res = await this.sock.sendMessage(jid, content, quoted);
     if (!res?.key.id) throw new Error("WhatsApp returned no message id");
-    return { waMessageId: res.key.id, timestamp: Number(res.messageTimestamp ?? Date.now() / 1000) * 1000 };
+    return {
+      waMessageId: res.key.id,
+      timestamp: Number(res.messageTimestamp ?? Date.now() / 1000) * 1000,
+      raw: res.message ? proto.Message.encode(res.message).finish() : undefined,
+    };
   }
 
   async setTyping(jid: string, on: boolean): Promise<void> {
@@ -207,6 +232,26 @@ export class BaileysTransport implements WaTransport {
 
   sendText(jid: string, text: string, opts?: SendOptions): Promise<SendResult> {
     return this.send(jid, { text }, opts);
+  }
+
+  sendPoll(jid: string, p: PollPayload, opts?: SendOptions): Promise<SendResult> {
+    return this.send(jid, { poll: { name: p.question, values: p.options, selectableCount: p.multiple ? p.options.length : 1 } }, opts);
+  }
+
+  decryptPollVote(a: { creation: Uint8Array; pollId: string; creatorJids: string[]; voterJids: string[]; enc: { encPayload: Uint8Array; encIv: Uint8Array } }) {
+    const secret = proto.Message.decode(a.creation).messageContextInfo?.messageSecret;
+    if (!secret) return undefined;
+    for (const creator of a.creatorJids) {
+      for (const voter of a.voterJids) {
+        try {
+          const v = decryptPollVote(a.enc, { pollCreatorJid: creator, pollMsgId: a.pollId, pollEncKey: secret, voterJid: voter });
+          return { voter, selected: (v.selectedOptions ?? []).map((o) => Buffer.from(o).toString("hex")) };
+        } catch {
+          /* wrong combination of ids; try the next */
+        }
+      }
+    }
+    return undefined;
   }
 
   sendMedia(jid: string, m: MediaPayload, opts?: SendOptions): Promise<SendResult> {

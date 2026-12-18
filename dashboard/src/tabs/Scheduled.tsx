@@ -7,6 +7,8 @@ interface Item {
   messageType: string;
   text: string | null;
   caption: string | null;
+  poll: { question: string; options: string[]; multiple: boolean } | null;
+  resultsOf: { question: string } | null;
   sendAt: string;
   repeat: "none" | "daily" | "weekly";
   status: string;
@@ -27,8 +29,8 @@ export function Scheduled({ notify }: { notify: (m: string, bad?: boolean) => vo
         <Card key={s.id}>
           <h2 className="font-bold">{s.recipient.name}{s.recipient.isGroup && <span className="mut"> (group)</span>}</h2>
           <p className="mut">{new Date(s.sendAt).toLocaleString()}{s.repeat !== "none" && `, repeats ${s.repeat}`} - <b>{s.status.replace("_", " ")}</b></p>
-          <pre className="mt-2 pre">{s.text ?? s.caption ?? `(${s.messageType.replace("_", " ")})`}</pre>
-          {s.messageType !== "text" && <p className="mut">Attachment sent as {s.messageType.replace("_", " ")}</p>}
+          <pre className="mt-2 pre">{s.resultsOf ? `Results of the poll: ${s.resultsOf.question}` : s.poll ? [s.poll.question, ...s.poll.options.map((o) => `- ${o}`)].join(String.fromCharCode(10)) : (s.text ?? s.caption ?? `(${s.messageType.replace("_", " ")})`)}</pre>
+          {s.messageType !== "text" && !s.poll && !s.resultsOf && <p className="mut">Attachment sent as {s.messageType.replace("_", " ")}</p>}
           {s.lastResult && <p className="mut text-xs">Last run: {s.lastResult}</p>}
           {(s.status === "SCHEDULED" || s.status === "PENDING_APPROVAL") && (
             <div className="mt-3 flex gap-2">

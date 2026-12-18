@@ -5,6 +5,8 @@ import type { AuditLog } from "../database/audit.js";
 import type { SettingsRepo } from "../database/settings.js";
 import type { MediaResolver } from "../media/types.js";
 import { sha256Hex } from "../security/crypto.js";
+import { normalizePoll, type PollDef, type PollInput } from "../polls/poll.js";
+import type { SentStore } from "../whatsapp/sent-store.js";
 import { NotConnectedError, type ConnectionManager } from "../whatsapp/connection.js";
 import type { Candidate, ContactsDirectory } from "../whatsapp/contacts.js";
 import type { IncomingMessage, TransportEvent } from "../whatsapp/transport.js";
@@ -20,6 +22,7 @@ export interface DraftRow {
   message_type: "text" | "image" | "document";
   text: string | null;
   caption: string | null;
+  poll: string | null;
   attachment_ids: string;
   attachment_hashes: string;
   send_as_document: number;
@@ -31,7 +34,8 @@ export interface DraftRow {
   expires_at: number;
 }
 
-export type SendKind = "audio" | "video" | "voice_note";
+export type MediaKind = "audio" | "video" | "voice_note";
+export type SendKind = MediaKind | "poll";
 export type MessageType = "text" | "image" | "document" | SendKind;
 export type SendAs = "auto" | "image" | "document" | "video" | "audio" | "voice_note";
 
@@ -53,6 +57,8 @@ export interface PrepareInput {
   sendAsDocument?: boolean;
   sendAs?: SendAs;
   quotedMessageId?: string;
+  /** A poll instead of text or an attachment. */
+  poll?: PollInput;
 }
 
 export type ComposeError =
@@ -61,7 +67,7 @@ export type ComposeError =
   | { status: "invalid"; error: string };
 
 export type Composed =
-  | { status: "ok"; jid: string; name: string; type: MessageType; text: string | null; caption: string | null; attachmentIds: string[]; attachmentHashes: string[]; sendAs: SendAs }
+  | { status: "ok"; jid: string; name: string; type: MessageType; text: string | null; caption: string | null; attachmentIds: string[]; attachmentHashes: string[]; sendAs: SendAs; poll: string | null }
   | ComposeError;
 
 export type PrepareResult =
@@ -77,6 +83,7 @@ export interface DraftView {
   text: string | null;
   caption: string | null;
   attachments: { id: string; name: string; mime: string; size: number; sha256: string }[];
+  poll: PollDef | null;
   sendAsDocument: boolean;
   status: DraftStatus;
   expiresAt: number;
@@ -90,7 +97,7 @@ export type SendResult =
   | { status: "FAILED"; draftId: string; error: string }
   | { status: "NOT_APPROVED" | "EXPIRED" | "BLOCKED" | "NOT_CONNECTED" | "SENDING"; draftId: string; reason: string; approvalUrl?: string };
 
-const isSendKind = (t: MessageType): t is SendKind => t === "audio" || t === "video" || t === "voice_note";
+const isSendKind = (t: MessageType): t is SendKind => t === "audio" || t === "video" || t === "voice_note" || t === "poll";
 const DRAFT_TTL_MS = 15 * 60_000;
 const APPROVAL_TTL_MS = 10 * 60_000;
 const SEND_TIMEOUT_MS = 30_000;
@@ -108,20 +115,25 @@ export interface MessagingDeps {
   sendTimeoutMs?: number;
   /** Absent when ffmpeg is not installed; only OGG/Opus files can then be voice notes. */
   toVoiceNote?: VoiceConverter;
+  /** Keeps a copy of what was sent, and records polls so their votes can be read. */
+  sent?: SentStore;
+  polls?: { register(p: { id: string; chatJid: string; draftId?: string; poll: PollDef }): void };
 }
 
 /** The only code path that can transmit a message. Used by both MCP tools and dashboard routes. */
 export class MessagingService {
   constructor(private readonly d: MessagingDeps) {}
 
-  static contentHash(f: { recipientJid: string; type: string; text: string | null; caption: string | null; attachmentHashes: string[]; sendAsDocument: boolean; quoted: string | null }): string {
-    return sha256Hex(JSON.stringify({ v: 1, ...f }));
+  static contentHash(f: { recipientJid: string; type: string; text: string | null; caption: string | null; attachmentHashes: string[]; sendAsDocument: boolean; quoted: string | null; poll?: string | null }): string {
+    const { poll, ...rest } = f;
+    // Only polls add a field, so the hash of every other message is unchanged.
+    return sha256Hex(JSON.stringify({ v: 1, ...rest, ...(poll ? { poll } : {}) }));
   }
 
   private hashOf(r: DraftRow): string {
     return MessagingService.contentHash({
       recipientJid: r.recipient_jid, type: r.send_kind ?? r.message_type, text: r.text, caption: r.caption,
-      attachmentHashes: JSON.parse(r.attachment_hashes), sendAsDocument: r.send_as_document === 1, quoted: r.quoted_message_id,
+      attachmentHashes: JSON.parse(r.attachment_hashes), sendAsDocument: r.send_as_document === 1, quoted: r.quoted_message_id, poll: r.poll,
     });
   }
 
@@ -142,6 +154,12 @@ export class MessagingService {
       name = known?.name ?? jid;
     }
 
+    if (input.poll) {
+      if (input.text?.trim() || input.caption?.trim() || input.attachmentIds?.length) return { status: "invalid", error: "a poll cannot be combined with text or an attachment" };
+      const p = normalizePoll(input.poll);
+      if ("error" in p) return { status: "invalid", error: p.error };
+      return { status: "ok", jid, name: name ?? jid, type: "poll", text: null, caption: null, attachmentIds: [], attachmentHashes: [], sendAs: "auto", poll: JSON.stringify(p) };
+    }
     const ids = input.attachmentIds ?? [];
     if (ids.length > 1) return { status: "invalid", error: "only one attachment per message is supported" };
     const text = input.text?.trim() || null;
@@ -168,25 +186,25 @@ export class MessagingService {
     const finalCaption = ids.length ? (caption ?? text) : null;
     const finalText = ids.length ? null : text;
     const sendAs: SendAs = input.sendAsDocument ? "document" : (input.sendAs ?? "auto");
-    return { status: "ok", jid, name: name ?? jid, type, text: finalText, caption: finalCaption, attachmentIds: ids, attachmentHashes, sendAs };
+    return { status: "ok", jid, name: name ?? jid, type, text: finalText, caption: finalCaption, attachmentIds: ids, attachmentHashes, sendAs, poll: null };
   }
 
   prepare(input: PrepareInput, actor: string): PrepareResult {
     const c = this.compose(input);
     if (c.status !== "ok") return c;
-    const { jid, name, type, text: finalText, caption: finalCaption, attachmentIds: ids, attachmentHashes } = c;
+    const { jid, name, type, text: finalText, caption: finalCaption, attachmentIds: ids, attachmentHashes, poll } = c;
     const now = Date.now();
     const id = randomUUID();
     const hash = MessagingService.contentHash({
       recipientJid: jid, type, text: finalText, caption: finalCaption, attachmentHashes,
-      sendAsDocument: !!input.sendAsDocument, quoted: input.quotedMessageId ?? null,
+      sendAsDocument: !!input.sendAsDocument, quoted: input.quotedMessageId ?? null, poll,
     });
     this.d.db
       .prepare(
-        `INSERT INTO drafts (id, recipient_jid, recipient_name, message_type, text, caption, attachment_ids, attachment_hashes, send_as_document, quoted_message_id, content_hash, send_kind, status, created_at, expires_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'AWAITING_APPROVAL', ?, ?)`,
+        `INSERT INTO drafts (id, recipient_jid, recipient_name, message_type, text, caption, attachment_ids, attachment_hashes, send_as_document, quoted_message_id, content_hash, send_kind, poll, status, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'AWAITING_APPROVAL', ?, ?)`,
       )
-      .run(id, jid, name, isSendKind(type) ? "document" : type, finalText, finalCaption, JSON.stringify(ids), JSON.stringify(attachmentHashes), input.sendAsDocument ? 1 : 0, input.quotedMessageId ?? null, hash, isSendKind(type) ? type : null, now, now + DRAFT_TTL_MS);
+      .run(id, jid, name, isSendKind(type) ? "document" : type, finalText, finalCaption, JSON.stringify(ids), JSON.stringify(attachmentHashes), input.sendAsDocument ? 1 : 0, input.quotedMessageId ?? null, hash, isSendKind(type) ? type : null, poll, now, now + DRAFT_TTL_MS);
     this.d.audit.record(actor, "draft.prepare", id, { recipient: jid, type, attachments: ids.length });
     // Owner opted out of per-message approval: record an approval bound to this exact content right away.
     // Everything else (hash check, single use, kill switch, rate limit, audit) still applies at send time.
@@ -212,15 +230,16 @@ export class MessagingService {
       return m ? [{ id: m.id, name: m.originalName, mime: m.mime, size: m.size, sha256: m.sha256 }] : [];
     });
     const isGroup = r.recipient_jid.endsWith("@g.us");
+    const poll: PollDef | null = r.poll ? (JSON.parse(r.poll) as PollDef) : null;
     const lines = [
       `To: ${r.recipient_name}${isGroup ? " (group)" : ""} <${r.recipient_jid}>`,
-      r.message_type === "text" ? `Message: ${r.text}` : `Caption: ${r.caption ?? "(none)"}`,
+      ...(poll ? [`Poll: ${poll.question}`, ...poll.options.map((o) => `  - ${o}`), poll.multiple ? "People can choose several options" : "People choose one option"] : [r.message_type === "text" ? `Message: ${r.text}` : `Caption: ${r.caption ?? "(none)"}`]),
       ...attachments.map((a) => `Attachment: ${a.name} (${a.mime}, ${a.size} bytes) sent as ${(r.send_kind ?? r.message_type).replace("_", " ")}`),
       `Status: ${r.status}; expires ${new Date(r.expires_at).toISOString()}`,
     ];
     return {
       draftId: r.id, recipient: { jid: r.recipient_jid, name: r.recipient_name, isGroup }, messageType: r.send_kind ?? r.message_type,
-      text: r.text, caption: r.caption, attachments, sendAsDocument: r.send_as_document === 1, status: r.status,
+      text: r.text, caption: r.caption, attachments, poll, sendAsDocument: r.send_as_document === 1, status: r.status,
       expiresAt: r.expires_at, preview: lines.join("\n"), approvalUrl: `${this.d.publicBaseUrl}/approve/${r.id}`,
     };
   }
@@ -323,9 +342,11 @@ export class MessagingService {
     try {
       const opts = r0.quoted_message_id ? { quotedMessageId: r0.quoted_message_id } : undefined;
       const call =
-        r0.message_type === "text"
+        r0.send_kind === "poll"
+          ? this.d.connection.sendPoll(r0.recipient_jid, JSON.parse(r0.poll!) as PollDef, opts)
+          : r0.message_type === "text"
           ? this.d.connection.sendText(r0.recipient_jid, r0.text!, opts)
-          : this.d.connection.sendMedia(r0.recipient_jid, { kind: r0.send_kind ?? (r0.message_type as "image" | "document"), data: media!, mime: mediaInfo!.mime, fileName: mediaInfo!.originalName, caption: r0.caption ?? undefined }, opts);
+          : this.d.connection.sendMedia(r0.recipient_jid, { kind: (r0.send_kind as MediaKind | null) ?? (r0.message_type as "image" | "document"), data: media!, mime: mediaInfo!.mime, fileName: mediaInfo!.originalName, caption: r0.caption ?? undefined }, opts);
       const res = await this.withTimeout(call);
       const now = Date.now();
       db.transaction(() => {
@@ -333,6 +354,13 @@ export class MessagingService {
         db.prepare("UPDATE drafts SET status = 'SUBMITTED' WHERE id = ? AND status = 'SUBMITTING'").run(draftId);
       })();
       this.d.audit.record(actor, "message.send.submitted", draftId, { waMessageId: res.waMessageId });
+      // Bookkeeping must never turn a delivered message into an "unknown" one.
+      try {
+        if (res.raw) this.d.sent?.save(res.waMessageId, r0.recipient_jid, res.raw);
+        if (r0.send_kind === "poll") this.d.polls?.register({ id: res.waMessageId, chatJid: r0.recipient_jid, draftId, poll: JSON.parse(r0.poll!) as PollDef });
+      } catch (e) {
+        this.d.audit.record("system", "message.sent_copy_failed", draftId, { error: e instanceof Error ? e.message.slice(0, 100) : "error" });
+      }
       return { status: "SUBMITTED", draftId, waMessageId: res.waMessageId, submittedAt: res.timestamp || now, replay: false };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -387,7 +415,7 @@ export class MessagingService {
 
   history(limit = 20, offset = 0) {
     const rows = this.d.db.prepare(
-      `SELECT d.id draft_id, d.recipient_name, d.recipient_jid, d.message_type, substr(COALESCE(d.text, d.caption, ''), 1, 200) preview, o.status, o.wa_message_id, o.submitted_at, d.created_at
+      `SELECT d.id draft_id, d.recipient_name, d.recipient_jid, d.message_type, substr(COALESCE(d.text, d.caption, json_extract(d.poll, '$.question'), ''), 1, 200) preview, o.status, o.wa_message_id, o.submitted_at, d.created_at
        FROM drafts d LEFT JOIN outgoing_messages o ON o.draft_id = d.id ORDER BY d.created_at DESC LIMIT ? OFFSET ?`,
     ).all(Math.min(limit, 100), offset) as Record<string, unknown>[];
     return rows.map((r) => ({

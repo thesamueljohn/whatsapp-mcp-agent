@@ -157,6 +157,8 @@ export function mountApi(app: Express, s: Services, g: OwnerGuards, mcpUrl: stri
   app.post("/api/reply-drafts/:id/discard", read, (req, res) => void res.json({ ok: s.assistant.discardDraft(String(req.params.id)) }));
   app.post("/api/follow-ups/:id/close", read, (req, res) => void res.json({ ok: s.assistant.closeFollowUp(String(req.params.id), "owner") }));
 
+  app.get("/api/polls", read, (_req, res) => void res.json({ polls: s.polls.list(30, true) }));
+
   // ---- settings ----
   app.get("/api/settings", read, (_req, res) => void res.json(s.settings.all()));
   app.patch("/api/settings", read, (req, res, next) => {

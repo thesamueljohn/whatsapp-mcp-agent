@@ -4,7 +4,8 @@ import { Card, useAction, usePoll } from "../ui";
 interface Draft {
   draftId: string;
   recipient: { jid: string; name: string; isGroup: boolean };
-  messageType: "text" | "image" | "document" | "audio" | "video" | "voice_note";
+  messageType: "text" | "image" | "document" | "audio" | "video" | "voice_note" | "poll";
+  poll: { question: string; options: string[]; multiple: boolean } | null;
   text: string | null;
   caption: string | null;
   attachments: { id: string; name: string; mime: string; size: number }[];
@@ -26,8 +27,17 @@ export function Approvals({ notify, onChange }: { notify: (m: string, bad?: bool
           <p className="mut">Sending to</p>
           <h2 className="text-xl font-bold">{d.recipient.name}{d.recipient.isGroup && <span className="mut"> (group)</span>}</h2>
           <p className="mut break-all">{d.recipient.jid}</p>
-          <p className="mut mt-3">{d.messageType === "text" ? "Message" : "Caption"}</p>
-          <pre className="pre">{d.text ?? d.caption ?? "(none)"}</pre>
+          {d.poll ? (
+            <>
+              <p className="mut mt-3">Poll{d.poll.multiple ? " (several choices)" : ""}</p>
+              <pre className="pre">{[d.poll.question, ...d.poll.options.map((o) => `- ${o}`)].join(String.fromCharCode(10))}</pre>
+            </>
+          ) : (
+            <>
+              <p className="mut mt-3">{d.messageType === "text" ? "Message" : "Caption"}</p>
+              <pre className="pre">{d.text ?? d.caption ?? "(none)"}</pre>
+            </>
+          )}
           {d.attachments.map((a) => (
             <div key={a.id} className="mt-3">
               <p className="mut">Attachment: <b>{a.name}</b> ({a.mime})</p>

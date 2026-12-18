@@ -26,7 +26,7 @@ describe("encrypted backups", () => {
     restoreBackup(file, cipher, target);
     const r = openDb(target);
     expect(r.prepare("SELECT alias FROM recipient_aliases").get()).toEqual({ alias: "boss-alias-marker" });
-    expect(r.prepare("SELECT count(*) c FROM schema_migrations").get()).toEqual({ c: 7 });
+    expect(r.prepare("SELECT count(*) c FROM schema_migrations").get()).toEqual({ c: 8 });
   });
 
   it("works while the source database is in use (WAL) and leaves no snapshot behind", () => {

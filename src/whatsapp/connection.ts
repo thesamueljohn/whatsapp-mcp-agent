@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import type { Logger } from "pino";
-import type { MediaPayload, SendOptions, SendResult, TransportEvent, WaTransport } from "./transport.js";
+import type { MediaPayload, PollPayload, SendOptions, SendResult, TransportEvent, WaTransport } from "./transport.js";
 
 export type ConnectionState =
   | "DISCONNECTED"
@@ -174,6 +174,11 @@ export class ConnectionManager extends EventEmitter {
   /** Best effort: shows or clears the "typing..." indicator. */
   async setTyping(jid: string, on: boolean): Promise<void> {
     if (this.state === "CONNECTED") await this.transport.setTyping?.(jid, on).catch(() => undefined);
+  }
+
+  async sendPoll(jid: string, poll: PollPayload, opts?: SendOptions): Promise<SendResult> {
+    this.requireConnected();
+    return this.transport.sendPoll(jid, poll, opts);
   }
 
   async sendMedia(jid: string, media: MediaPayload, opts?: SendOptions): Promise<SendResult> {
