@@ -31,12 +31,11 @@ COPY --from=build /app/dist ./dist
 COPY --from=build /app/dashboard/dist ./dashboard/dist
 COPY migrations ./migrations
 COPY package.json ./
-# /data is the persistent volume (SQLite + media + backups). Created here so a fresh volume is writable.
-RUN mkdir -p /data && chown -R node:node /data /app
-USER node
+# Railway mounts a root-owned volume over /data after the image is built.
+RUN mkdir -p /data && command -v setpriv
 EXPOSE 3000
 STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
-# exec form so SIGTERM reaches node directly (graceful WhatsApp shutdown during redeploys)
-CMD ["node", "dist/index.js"]
+# Only fix the mount point, then replace the shell so Node receives SIGTERM directly.
+CMD ["sh", "-ec", "if [ \"$(id -u)\" = 0 ]; then chown node:node /data; exec setpriv --reuid=node --regid=node --init-groups --no-new-privs node dist/index.js; fi; exec node dist/index.js"]
