@@ -17,6 +17,7 @@ import type { MediaResolver } from "./media/types.js";
 import { Cipher } from "./security/crypto.js";
 import { createSqliteAuthState } from "./whatsapp/auth-store.js";
 import { ffmpegVoiceConverter, ffmpegWaveform } from "./media/voice.js";
+import { linkPreviewer } from "./media/link-preview.js";
 import { piperSynthesizer, type Synthesizer } from "./media/tts.js";
 import { AssistantService } from "./assistant/followups.js";
 import { SavedItems } from "./assistant/saved.js";
@@ -97,7 +98,7 @@ export function createServices(env: Env, logger: Logger, overrides: { db?: Db; t
   const toVoiceNote = ffmpegVoiceConverter(env.FFMPEG_PATH, env.DATA_DIR);
   const polls = new PollService({ db, audit, sent: sentStore, directory, transport, onError: (err) => logger.warn({ err }, "poll vote failed") });
   const waveform = toVoiceNote ? ffmpegWaveform(env.FFMPEG_PATH, env.DATA_DIR) : undefined;
-  const messaging = new MessagingService({ db, audit, settings, directory, connection, media, toVoiceNote, waveform, publicBaseUrl: env.PUBLIC_BASE_URL, sent: sentStore, history, polls });
+  const messaging = new MessagingService({ db, audit, settings, directory, connection, media, toVoiceNote, waveform, preview: linkPreviewer({ ffmpeg: env.FFMPEG_PATH, workDir: env.DATA_DIR }), publicBaseUrl: env.PUBLIC_BASE_URL, sent: sentStore, history, polls });
   const scheduler = new Scheduler({ db, audit, settings, messaging, mediaStore, connection, polls });
   const assistant = new AssistantService({ db, cipher, audit, directory, messaging, scheduler });
   const saved = new SavedItems({ db, directory });

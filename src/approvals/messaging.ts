@@ -6,6 +6,7 @@ import type { SettingsRepo } from "../database/settings.js";
 import type { MediaResolver } from "../media/types.js";
 import { sha256Hex } from "../security/crypto.js";
 import { normalizePoll, type PollDef, type PollInput } from "../polls/poll.js";
+import type { Previewer } from "../media/link-preview.js";
 import type { SentStore } from "../whatsapp/sent-store.js";
 import type { HistoryStore } from "../whatsapp/history.js";
 import { NotConnectedError, type ConnectionManager } from "../whatsapp/connection.js";
@@ -121,6 +122,8 @@ export interface MessagingDeps {
   /** Absent when ffmpeg is not installed; only OGG/Opus files can then be voice notes. */
   toVoiceNote?: VoiceConverter;
   waveform?: WaveformMaker;
+  /** Builds the card shown under a message with a link. */
+  preview?: Previewer;
   /** Keeps a copy of what was sent, and records polls so their votes can be read. */
   sent?: SentStore;
   /** Lets a quote or reaction find who sent a message and what it said. */
@@ -387,6 +390,9 @@ export class MessagingService {
     // Cosmetic: the bars WhatsApp draws. Never blocks a send.
     const waveform = r0.send_kind === "voice_note" && media ? await this.d.waveform?.(media).catch(() => undefined) : undefined;
 
+    // Cosmetic too: a link preview. Fetched before the claim so a slow page holds nothing up.
+    const link = !r0.send_kind && r0.message_type === "text" ? await this.d.preview?.(r0.text!).catch(() => undefined) : undefined;
+
     // Atomically: consume exactly one valid approval bound to the current content hash, claim the draft.
     const claimed = db.transaction((): boolean => {
       const r = db.prepare("SELECT * FROM drafts WHERE id = ?").get(draftId) as DraftRow;
@@ -417,7 +423,7 @@ export class MessagingService {
           : r0.send_kind === "poll"
           ? this.d.connection.sendPoll(r0.recipient_jid, JSON.parse(r0.poll!) as PollDef, opts)
           : r0.message_type === "text"
-          ? this.d.connection.sendText(r0.recipient_jid, r0.text!, opts)
+          ? this.d.connection.sendText(r0.recipient_jid, r0.text!, link ? { ...opts, linkPreview: link } : opts)
           : this.d.connection.sendMedia(r0.recipient_jid, { kind: (r0.send_kind as MediaKind | null) ?? (r0.message_type as "image" | "document"), data: media!, mime: mediaInfo!.mime, fileName: mediaInfo!.originalName, caption: r0.caption ?? undefined, waveform }, opts);
       const res = await this.withTimeout(call);
       const now = Date.now();

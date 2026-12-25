@@ -237,7 +237,12 @@ export class BaileysTransport implements WaTransport {
   }
 
   sendText(jid: string, text: string, opts?: SendOptions): Promise<SendResult> {
-    return this.send(jid, { text }, opts);
+    const p = opts?.linkPreview;
+    // null (not undefined) stops the library from fetching the link itself.
+    const linkPreview = p
+      ? { "canonical-url": p.url, "matched-text": p.url, title: p.title, description: p.description, jpegThumbnail: p.thumbnail ? Buffer.from(p.thumbnail) : undefined }
+      : null;
+    return this.send(jid, { text, linkPreview }, opts);
   }
 
   sendPoll(jid: string, p: PollPayload, opts?: SendOptions): Promise<SendResult> {

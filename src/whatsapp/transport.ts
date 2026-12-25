@@ -69,6 +69,8 @@ export interface SendOptions {
   quotedMessageId?: string;
   /** A message to quote, with its text so the quote shows what is being answered. */
   quoted?: MessageKey & { text?: string };
+  /** Preview card for a link in a text message. */
+  linkPreview?: { url: string; title: string; description?: string; thumbnail?: Uint8Array };
 }
 
 export interface WaTransport {

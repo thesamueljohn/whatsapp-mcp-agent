@@ -7,6 +7,8 @@ export interface FetchOptions {
   maxBytes: number;
   timeoutMs?: number;
   maxRedirects?: number;
+  /** Stop reading at maxBytes and return what arrived, instead of refusing a larger body. */
+  truncate?: boolean;
   /** Test seams. Production uses https.request and DNS. */
   request?: typeof https.request;
   resolver?: Resolver;
@@ -53,7 +55,7 @@ export async function safeFetch(rawUrl: string, opts: FetchOptions): Promise<Fet
           return reject(new Error(`Remote server responded ${status}`));
         }
         const declared = Number(res.headers["content-length"] ?? 0);
-        if (declared > opts.maxBytes) {
+        if (declared > opts.maxBytes && !opts.truncate) {
           res.destroy();
           return reject(new Error("File is larger than the allowed size"));
         }
@@ -61,6 +63,13 @@ export async function safeFetch(rawUrl: string, opts: FetchOptions): Promise<Fet
         let total = 0;
         res.on("data", (c: Buffer) => {
           total += c.length;
+          if (total > opts.maxBytes && opts.truncate) {
+            chunks.push(c.subarray(0, c.length - (total - opts.maxBytes)));
+            resolve({ data: Buffer.concat(chunks), finalUrl: url.toString(), filename: filenameFrom(res, url) });
+            res.destroy();
+            req.destroy();
+            return;
+          }
           if (total > opts.maxBytes) {
             res.destroy();
             req.destroy();
