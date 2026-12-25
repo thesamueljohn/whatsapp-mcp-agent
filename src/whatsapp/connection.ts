@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import type { Logger } from "pino";
-import type { MediaPayload, MessageKey, PollPayload, SendOptions, SendResult, TransportEvent, WaTransport } from "./transport.js";
+import type { MediaPayload, MessageKey, PollPayload, SendOptions, SendResult, StatusPost, TransportEvent, WaTransport } from "./transport.js";
 
 export type ConnectionState =
   | "DISCONNECTED"
@@ -189,6 +189,11 @@ export class ConnectionManager extends EventEmitter {
   async revoke(jid: string, key: MessageKey): Promise<SendResult> {
     this.requireConnected();
     return this.transport.revoke(jid, key);
+  }
+
+  async sendStatus(post: StatusPost, viewers: string[]): Promise<SendResult> {
+    this.requireConnected();
+    return this.transport.sendStatus(post, viewers);
   }
 
   async sendMedia(jid: string, media: MediaPayload, opts?: SendOptions): Promise<SendResult> {

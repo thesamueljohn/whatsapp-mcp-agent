@@ -17,6 +17,12 @@ const pollShape = z
     allow_multiple: z.boolean().default(false),
   })
   .describe("A WhatsApp poll instead of text or an attachment: a question and 2-12 options. Works in groups and one-to-one chats.");
+const statusShape = z
+  .object({
+    background: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+    only: z.array(z.string().min(1).max(100)).max(200).optional(),
+  })
+  .describe("Post to the owner's STATUS instead of a chat (no recipient). Text, photo, video or voice note. By default every saved contact sees it (minus exclusions); only limits it to these names. Posts go out without a confirmation screen, so use it only when the user clearly asked to post a status.");
 type PollArg = { question: string; options: string[]; allow_multiple: boolean };
 const toPoll = (p: PollArg | undefined) => (p ? { question: p.question, options: p.options, multiple: p.allow_multiple } : undefined);
 
@@ -165,6 +171,7 @@ export function registerTools(server: McpServer, deps: McpDeps, auth: AuthInfo |
         send_as: z.enum(["auto", "image", "document", "video", "audio", "voice_note"]).optional().describe("How to deliver the attachment; default auto"),
         quoted_message_id: z.string().max(100).optional().describe("Reply to this message (its id from get_recent_messages); the quote shows its text"),
         poll: pollShape.optional(),
+        status: statusShape.optional(),
         reaction: z
           .object({ message_id: z.string().max(100), emoji: z.string().max(8), from_me: z.boolean().default(false), sender_jid: z.string().max(100).optional() })
           .optional()
@@ -174,10 +181,10 @@ export function registerTools(server: McpServer, deps: McpDeps, auth: AuthInfo |
       outputSchema: out({ status: z.string() }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    guarded<{ recipient_jid?: string; recipient?: string; text?: string; caption?: string; attachment_ids?: string[]; send_as_document?: boolean; send_as?: SendAs; quoted_message_id?: string; poll?: PollArg; reaction?: { message_id: string; emoji: string; from_me: boolean; sender_jid?: string }; unsend_message_id?: string }>(
+    guarded<{ recipient_jid?: string; recipient?: string; text?: string; caption?: string; attachment_ids?: string[]; send_as_document?: boolean; send_as?: SendAs; quoted_message_id?: string; poll?: PollArg; reaction?: { message_id: string; emoji: string; from_me: boolean; sender_jid?: string }; unsend_message_id?: string; status?: { background?: string; only?: string[] } }>(
       "whatsapp:send",
       (a) => {
-        const r = messaging.prepare({ recipientJid: a.recipient_jid, recipient: a.recipient, text: a.text, caption: a.caption, attachmentIds: a.attachment_ids, sendAsDocument: a.send_as_document, sendAs: a.send_as, quotedMessageId: a.quoted_message_id, poll: toPoll(a.poll),
+        const r = messaging.prepare({ recipientJid: a.recipient_jid, recipient: a.recipient, text: a.text, caption: a.caption, attachmentIds: a.attachment_ids, sendAsDocument: a.send_as_document, sendAs: a.send_as, quotedMessageId: a.quoted_message_id, poll: toPoll(a.poll), status: a.status,
           action: a.reaction ? { kind: "react", messageId: a.reaction.message_id, emoji: a.reaction.emoji, fromMe: a.reaction.from_me, participant: a.reaction.sender_jid } : a.unsend_message_id ? { kind: "unsend", messageId: a.unsend_message_id } : undefined }, actor);
         if (r.status === "prepared") {
           const d = r.draft;
@@ -232,14 +239,15 @@ export function registerTools(server: McpServer, deps: McpDeps, auth: AuthInfo |
         attachment_ids: z.array(z.string().max(64)).max(1).optional(),
         send_as: z.enum(["auto", "image", "document", "video", "audio", "voice_note"]).optional(),
         poll: pollShape.optional(),
+        status: statusShape.optional(),
         send_at: z.iso.datetime({ offset: true }),
         repeat: z.enum(["none", "daily", "weekly"]).default("none"),
       }),
       outputSchema: out({ status: z.string() }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    guarded<{ recipient_jid?: string; recipient?: string; text?: string; caption?: string; attachment_ids?: string[]; send_as?: SendAs; poll?: PollArg; send_at: string; repeat: "none" | "daily" | "weekly" }>("whatsapp:send", (a) => {
-      const r = services.scheduler.create({ recipientJid: a.recipient_jid, recipient: a.recipient, text: a.text, caption: a.caption, attachmentIds: a.attachment_ids, sendAs: a.send_as, poll: toPoll(a.poll), sendAt: Date.parse(a.send_at), repeat: a.repeat }, actor);
+    guarded<{ recipient_jid?: string; recipient?: string; text?: string; caption?: string; attachment_ids?: string[]; send_as?: SendAs; poll?: PollArg; status?: { background?: string; only?: string[] }; send_at: string; repeat: "none" | "daily" | "weekly" }>("whatsapp:send", (a) => {
+      const r = services.scheduler.create({ recipientJid: a.recipient_jid, recipient: a.recipient, text: a.text, caption: a.caption, attachmentIds: a.attachment_ids, sendAs: a.send_as, poll: toPoll(a.poll), status: a.status, sendAt: Date.parse(a.send_at), repeat: a.repeat }, actor);
       if (r.status === "scheduled") return result({ status: "scheduled", needs_owner_approval: r.schedule.status === "PENDING_APPROVAL", schedule: r.schedule });
       if (r.status === "ambiguous") return result({ status: "ambiguous", candidates: r.candidates }, "Several recipients match. Ask the user which one, then retry with recipient_jid.");
       if (r.status === "not_found") return result({ status: "not_found" }, "No matching recipient.", true);
@@ -366,6 +374,22 @@ export function registerTools(server: McpServer, deps: McpDeps, auth: AuthInfo |
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     guarded<{ id: string }>("whatsapp:send", ({ id }) => result({ deleted: services.occasions.remove(id) })),
+  );
+
+  server.registerTool(
+    "status_audience",
+    {
+      title: "Who sees my status",
+      description: "How many contacts see a status posted through this agent, and who is excluded. With add or remove it changes the exclusion list (only when the user asks).",
+      inputSchema: z.object({ add: z.array(z.string().min(1).max(100)).max(100).optional(), remove: z.array(z.string().min(1).max(100)).max(100).optional() }),
+      outputSchema: out({ status: z.string() }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    guarded<{ add?: string[]; remove?: string[] }>("whatsapp:send", ({ add, remove }) => {
+      if (!add?.length && !remove?.length) return result({ status: "ok", viewers: services.statusAudience.viewers().length, excluded: services.statusAudience.excluded() });
+      const r = services.statusAudience.update({ add, remove });
+      return result({ ...r }, undefined, r.status !== "ok");
+    }),
   );
 
   server.registerTool(

@@ -22,6 +22,7 @@ import type {
   PollPayload,
   SendOptions,
   SendResult,
+  StatusPost,
   TransportListener,
   WaTransport,
 } from "./transport.js";
@@ -215,7 +216,7 @@ export class BaileysTransport implements WaTransport {
     return this.sock.requestPairingCode(phoneDigits);
   }
 
-  private async send(jid: string, content: Parameters<WASocket["sendMessage"]>[1], opts?: SendOptions): Promise<SendResult> {
+  private async send(jid: string, content: Parameters<WASocket["sendMessage"]>[1], opts?: SendOptions, extra?: Parameters<WASocket["sendMessage"]>[2]): Promise<SendResult> {
     if (!this.sock) throw new Error("Socket not started");
     const q = opts?.quoted;
     const quoted = q
@@ -223,7 +224,7 @@ export class BaileysTransport implements WaTransport {
       : opts?.quotedMessageId
         ? { quoted: { key: { remoteJid: jid, id: opts.quotedMessageId }, message: {} } as WAMessage }
         : undefined;
-    const res = await this.sock.sendMessage(jid, content, quoted);
+    const res = await this.sock.sendMessage(jid, content, extra ?? quoted);
     if (!res?.key.id) throw new Error("WhatsApp returned no message id");
     return {
       waMessageId: res.key.id,
@@ -273,15 +274,28 @@ export class BaileysTransport implements WaTransport {
     return undefined;
   }
 
-  sendMedia(jid: string, m: MediaPayload, opts?: SendOptions): Promise<SendResult> {
-    const content = {
+  sendStatus(post: StatusPost, viewers: string[]): Promise<SendResult> {
+    const extra = { statusJidList: viewers, ...(post.background && !post.media ? { backgroundColor: post.background, font: 0 } : {}) };
+    const content = post.revoke
+      ? { delete: { remoteJid: "status@broadcast", id: post.revoke, fromMe: true } }
+      : post.media
+        ? this.mediaContent(post.media)
+        : { text: post.text!, linkPreview: null };
+    return this.send("status@broadcast", content, undefined, extra);
+  }
+
+  private mediaContent(m: MediaPayload) {
+    return {
       image: { image: m.data, caption: m.caption, mimetype: m.mime },
       video: { video: m.data, caption: m.caption, mimetype: m.mime },
       audio: { audio: m.data, mimetype: m.mime },
       voice_note: { audio: m.data, ptt: true, mimetype: "audio/ogg; codecs=opus", ...(m.waveform ? { waveform: m.waveform } : {}) },
       document: { document: m.data, fileName: m.fileName, mimetype: m.mime, caption: m.caption },
     }[m.kind];
-    return this.send(jid, content, opts);
+  }
+
+  sendMedia(jid: string, m: MediaPayload, opts?: SendOptions): Promise<SendResult> {
+    return this.send(jid, this.mediaContent(m), opts);
   }
 
   async clearSession(): Promise<void> {

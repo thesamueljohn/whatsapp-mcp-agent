@@ -13,6 +13,8 @@ export interface AppSettings {
   defaultRegion: string;
   /** Turn incoming voice notes into text on this server. */
   voiceTranscription: boolean;
+  /** Contacts who never see status posts made through the agent. */
+  statusExclude: string[];
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -26,6 +28,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   maxBulkPerDay: 100,
   defaultRegion: "NG",
   voiceTranscription: true,
+  statusExclude: [],
 };
 
 export class SettingsRepo {

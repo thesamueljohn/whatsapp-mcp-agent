@@ -6,6 +6,30 @@ interface S { historySyncEnabled: boolean; messageRetentionDays: number; mediaRe
 interface Client { clientId: string; name: string; grantedAt: number; scopes: string[] }
 interface Audit { id: number; ts: number; actor: string; action: string; target: string | null }
 
+function StatusCard({ notify }: { notify: (m: string, bad?: boolean) => void }) {
+  const a = usePoll(() => api.get<{ viewers: number; excluded: { jid: string; name: string }[] }>("/api/status-audience"), 0);
+  const { busy, run } = useAction(notify);
+  const [name, setName] = useState("");
+  const change = (body: { add?: string; remove?: string }, ok: string) => run(async () => { await api.post("/api/status-audience", body); setName(""); await a.reload(); }, ok);
+  return (
+    <Card title="Status posts">
+      <p className="mut mb-3">A status posted through your assistant is seen by your saved contacts{a.data ? ` (${a.data.viewers} now)` : ""}, except the people below.</p>
+      <div className="flex gap-2">
+        <input className="input" placeholder="Name or number to exclude" value={name} onChange={(e) => setName(e.target.value)} />
+        <button className="btn" disabled={busy || !name.trim()} onClick={() => change({ add: name.trim() }, "Excluded")}>Exclude</button>
+      </div>
+      <ul className="mt-2 divide-y divide-neutral-200 dark:divide-neutral-800">
+        {a.data?.excluded.map((p) => (
+          <li key={p.jid} className="flex items-center justify-between gap-2 py-2">
+            <span className="min-w-0 truncate">{p.name}</span>
+            <button className="btn-sec" disabled={busy} onClick={() => change({ remove: p.jid }, "Removed")}>Remove</button>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
 export function Settings({ notify, onChange }: { notify: (m: string, bad?: boolean) => void; onChange: () => void }) {
   const settings = usePoll(() => api.get<S>("/api/settings"), 0);
   const clients = usePoll(() => api.get<{ clients: Client[] }>("/api/clients"), 0);
@@ -59,6 +83,8 @@ export function Settings({ notify, onChange }: { notify: (m: string, bad?: boole
           <span>Turn incoming voice notes into text on this server. Uses some memory for a few seconds per note. Turn it off if the server runs short of memory.</span>
         </label>
       </Card>
+
+      <StatusCard notify={notify} />
 
       <Card title="Limits">
         {num("maxSendsPerHour", "Maximum messages sent per hour", 1, 200)}

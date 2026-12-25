@@ -4,7 +4,7 @@ import { Card, useAction, usePoll } from "../ui";
 interface Draft {
   draftId: string;
   recipient: { jid: string; name: string; isGroup: boolean };
-  messageType: "text" | "image" | "document" | "audio" | "video" | "voice_note" | "poll" | "reaction" | "unsend";
+  messageType: "text" | "image" | "document" | "audio" | "video" | "voice_note" | "poll" | "reaction" | "unsend" | "status";
   preview: string;
   poll: { question: string; options: string[]; multiple: boolean } | null;
   text: string | null;
@@ -28,7 +28,7 @@ export function Approvals({ notify, onChange }: { notify: (m: string, bad?: bool
           <p className="mut">Sending to</p>
           <h2 className="text-xl font-bold">{d.recipient.name}{d.recipient.isGroup && <span className="mut"> (group)</span>}</h2>
           <p className="mut break-all">{d.recipient.jid}</p>
-          {d.messageType === "reaction" || d.messageType === "unsend" ? (
+          {d.messageType === "reaction" || d.messageType === "unsend" || d.messageType === "status" ? (
             <pre className="pre mt-3">{d.preview.split(String.fromCharCode(10)).filter((l) => !l.startsWith("To:") && !l.startsWith("Status:")).join(String.fromCharCode(10))}</pre>
           ) : d.poll ? (
             <>

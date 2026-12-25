@@ -38,7 +38,10 @@ export interface DraftRow {
 }
 
 export type MediaKind = "audio" | "video" | "voice_note";
-export type SendKind = MediaKind | "poll" | "reaction" | "unsend";
+export type SendKind = MediaKind | "poll" | "reaction" | "unsend" | "status";
+
+export interface StatusTarget { media?: "image" | "video" | "voice_note"; background?: string; only?: string[]; revoke?: string }
+export interface StatusInput { background?: string; only?: string[] }
 export type MessageType = "text" | "image" | "document" | SendKind;
 export type SendAs = "auto" | "image" | "document" | "video" | "audio" | "voice_note";
 
@@ -60,6 +63,8 @@ export interface PrepareInput {
   sendAsDocument?: boolean;
   sendAs?: SendAs;
   quotedMessageId?: string;
+  /** Post to the owner's status instead of sending to a chat. */
+  status?: StatusInput;
   /** A poll instead of text or an attachment. */
   poll?: PollInput;
   /** React to, or delete, a message instead of sending content. */
@@ -102,7 +107,11 @@ export type SendResult =
   | { status: "FAILED"; draftId: string; error: string }
   | { status: "NOT_APPROVED" | "EXPIRED" | "BLOCKED" | "NOT_CONNECTED" | "SENDING"; draftId: string; reason: string; approvalUrl?: string };
 
-const isSendKind = (t: MessageType): t is SendKind => t === "audio" || t === "video" || t === "voice_note" || t === "poll" || t === "reaction" || t === "unsend";
+const isSendKind = (t: MessageType): t is SendKind => t === "audio" || t === "video" || t === "voice_note" || t === "poll" || t === "reaction" || t === "unsend" || t === "status";
+const STATUS_JID = "status@broadcast";
+const MAX_STATUS_PER_DAY = 10;
+const STATUS_TIMEOUT_MS = 5 * 60_000; // many viewers take a while
+const DEFAULT_BACKGROUND = "#0b7a57";
 const UNSEND_WINDOW_MS = 48 * 3_600_000;
 const DRAFT_TTL_MS = 15 * 60_000;
 const APPROVAL_TTL_MS = 10 * 60_000;
@@ -128,6 +137,8 @@ export interface MessagingDeps {
   sent?: SentStore;
   /** Lets a quote or reaction find who sent a message and what it said. */
   history?: HistoryStore;
+  /** Everyone who sees a status by default. */
+  statusViewers?: () => string[];
   polls?: { register(p: { id: string; chatJid: string; draftId?: string; poll: PollDef }): void };
 }
 
@@ -165,6 +176,7 @@ export class MessagingService {
 
   /** Resolves the recipient and validates the content. Stores and sends nothing. */
   compose(input: PrepareInput): Composed {
+    if (input.status) return this.composeStatus(input);
     let jid = input.recipientJid;
     let name: string | undefined;
     if (!jid) {
@@ -233,6 +245,59 @@ export class MessagingService {
     return { status: "ok", jid, name: name ?? jid, type, text: finalText, caption: finalCaption, attachmentIds: ids, attachmentHashes, sendAs, poll: null, target: null, quoted };
   }
 
+  private composeStatus(input: PrepareInput): Composed {
+    const bad = (error: string): Composed => ({ status: "invalid", error });
+    const base = { status: "ok" as const, jid: STATUS_JID, name: "My status", type: "status" as const, sendAs: "auto" as SendAs, poll: null, quoted: null };
+    if (input.poll || input.quotedMessageId || input.sendAsDocument || input.action?.kind === "react") return bad("a status can only be text, a photo, a video or a voice note");
+    const s = input.status!;
+    const only: string[] = [];
+    for (const q of s.only ?? []) {
+      const r = q.includes("@") ? undefined : this.d.directory.resolve(q);
+      const jid = r ? (r.status === "resolved" && !r.recipient.isGroup ? this.d.directory.canonicalJid(r.recipient.jid) : undefined) : q;
+      if (!jid || !this.d.directory.isKnown(jid) || jid.endsWith("@g.us")) return bad(`"${q}" does not match exactly one contact`);
+      only.push(jid);
+    }
+    if (input.action?.kind === "unsend") {
+      const own = this.d.db
+        .prepare("SELECT o.submitted_at, d.target FROM outgoing_messages o JOIN drafts d ON d.id = o.draft_id WHERE o.wa_message_id = ? AND d.recipient_jid = ? AND o.status IN ('SUBMITTED','DELIVERED','READ')")
+        .get(input.action.messageId, STATUS_JID) as { submitted_at: number; target: string } | undefined;
+      if (!own || Date.now() - own.submitted_at > 24 * 3_600_000) return bad("only a status this agent posted in the last day can be deleted");
+      const target: StatusTarget = { revoke: input.action.messageId, only: (JSON.parse(own.target) as StatusTarget).only };
+      return { ...base, text: null, caption: null, attachmentIds: [], attachmentHashes: [], target: JSON.stringify(target) };
+    }
+    const ids = input.attachmentIds ?? [];
+    if (ids.length > 1) return bad("only one attachment per status");
+    const text = input.text?.trim() || null;
+    const caption = input.caption?.trim() || null;
+    if ((text?.length ?? 0) > 700 || (caption?.length ?? 0) > 700) return bad("status text can be at most 700 characters");
+    if (s.background && !/^#[0-9a-f]{6}$/i.test(s.background)) return bad("background must be a colour like #0b7a57");
+    const target: StatusTarget = { only: only.length ? [...new Set(only)] : undefined };
+    const attachmentHashes: string[] = [];
+    if (ids.length) {
+      const m = this.d.media.get(ids[0]!);
+      if (!m || m.expiresAt < Date.now()) return bad("attachment not found or expired");
+      const picked = deliveryType(m.mime, input.sendAs ?? "auto");
+      if (typeof picked !== "string") return bad(picked.error);
+      if (picked !== "image" && picked !== "video" && picked !== "voice_note" && picked !== "audio") return bad("a status can only be text, a photo, a video or a voice note");
+      target.media = picked === "audio" ? "voice_note" : picked;
+      if (target.media === "voice_note" && !this.d.toVoiceNote && m.mime !== "audio/ogg") return bad("voice notes from this format need ffmpeg");
+      if (target.media === "voice_note" && (text || caption)) return bad("a voice status cannot carry text");
+      attachmentHashes.push(m.sha256);
+    } else {
+      if (!text) return bad("a status needs text or an attachment");
+      target.background = s.background ?? DEFAULT_BACKGROUND;
+    }
+    if (!(target.only?.length ?? this.d.statusViewers?.().length)) return bad("nobody would see it: there are no saved contacts to show it to");
+    return { ...base, text: ids.length ? null : text, caption: ids.length ? (caption ?? text) : null, attachmentIds: ids, attachmentHashes, target: JSON.stringify(target) };
+  }
+
+  private statusLines(r: DraftRow): string[] {
+    const t = JSON.parse(r.target!) as StatusTarget;
+    const viewers = t.only?.length ?? this.d.statusViewers?.().length ?? 0;
+    if (t.revoke) return [`Delete status: ${this.describeTarget(STATUS_JID, JSON.stringify({ id: t.revoke }))}`];
+    return [`Post to my status, visible to ${viewers} ${viewers === 1 ? "contact" : "contacts"}`, ...(t.media ? (r.caption ? [`Caption: ${r.caption}`] : []) : [`Text: ${r.text}`])];
+  }
+
   prepare(input: PrepareInput, actor: string): PrepareResult {
     const c = this.compose(input);
     if (c.status !== "ok") return c;
@@ -277,12 +342,14 @@ export class MessagingService {
     const poll: PollDef | null = r.poll ? (JSON.parse(r.poll) as PollDef) : null;
     const lines = [
       `To: ${r.recipient_name}${isGroup ? " (group)" : ""} <${r.recipient_jid}>`,
-      ...(r.send_kind === "reaction"
+      ...(r.send_kind === "status"
+        ? this.statusLines(r)
+        : r.send_kind === "reaction"
         ? [`React ${r.text ? r.text : "(remove my reaction)"} to: ${this.describeTarget(r.recipient_jid, r.target)}`]
         : r.send_kind === "unsend"
           ? [`Delete for everyone: ${this.describeTarget(r.recipient_jid, r.target)}`]
           : []),
-      ...(r.send_kind === "reaction" || r.send_kind === "unsend" ? [] : poll ? [`Poll: ${poll.question}`, ...poll.options.map((o) => `  - ${o}`), poll.multiple ? "People can choose several options" : "People choose one option"] : [r.message_type === "text" ? `Message: ${r.text}` : `Caption: ${r.caption ?? "(none)"}`]),
+      ...(r.send_kind === "reaction" || r.send_kind === "unsend" || r.send_kind === "status" ? [] : poll ? [`Poll: ${poll.question}`, ...poll.options.map((o) => `  - ${o}`), poll.multiple ? "People can choose several options" : "People choose one option"] : [r.message_type === "text" ? `Message: ${r.text}` : `Caption: ${r.caption ?? "(none)"}`]),
       ...(r.quoted_message_id ? [`Replying to: ${this.describeQuote(r.quoted_message_id)}`] : []),
       ...attachments.map((a) => `Attachment: ${a.name} (${a.mime}, ${a.size} bytes) sent as ${(r.send_kind ?? r.message_type).replace("_", " ")}`),
       `Status: ${r.status}; expires ${new Date(r.expires_at).toISOString()}`,
@@ -362,6 +429,12 @@ export class MessagingService {
     if (sent >= this.d.settings.get("maxSendsPerHour")) return { status: "BLOCKED", draftId, reason: "hourly send limit reached" };
     if (this.d.connection.status().state !== "CONNECTED") return { status: "NOT_CONNECTED", draftId, reason: `WhatsApp is ${this.d.connection.status().state}` };
 
+    const status = r0.send_kind === "status" ? (JSON.parse(r0.target!) as StatusTarget) : undefined;
+    if (status && !status.revoke) {
+      const posted = (db.prepare("SELECT count(*) n FROM outgoing_messages o JOIN drafts d ON d.id = o.draft_id WHERE d.send_kind = 'status' AND o.submitted_at > ? AND json_extract(d.target, '$.revoke') IS NULL").get(Date.now() - 86_400_000) as { n: number }).n;
+      if (posted >= MAX_STATUS_PER_DAY) return { status: "BLOCKED", draftId, reason: `at most ${MAX_STATUS_PER_DAY} status posts a day` };
+    }
+
     // Verify attachment integrity before claiming the approval.
     const ids: string[] = JSON.parse(r0.attachment_ids);
     let media: Buffer | undefined;
@@ -378,7 +451,8 @@ export class MessagingService {
     }
 
     // Convert before claiming the approval, so a failed conversion transmits and consumes nothing.
-    if (r0.send_kind === "voice_note" && media && !isOpusOgg(media)) {
+    const voice = r0.send_kind === "voice_note" || status?.media === "voice_note";
+    if (voice && media && !isOpusOgg(media)) {
       try {
         if (!this.d.toVoiceNote) throw new Error("ffmpeg is not installed");
         media = await this.d.toVoiceNote(media);
@@ -388,7 +462,7 @@ export class MessagingService {
     }
 
     // Cosmetic: the bars WhatsApp draws. Never blocks a send.
-    const waveform = r0.send_kind === "voice_note" && media ? await this.d.waveform?.(media).catch(() => undefined) : undefined;
+    const waveform = voice && media ? await this.d.waveform?.(media).catch(() => undefined) : undefined;
 
     // Cosmetic too: a link preview. Fetched before the claim so a slow page holds nothing up.
     const link = !r0.send_kind && r0.message_type === "text" ? await this.d.preview?.(r0.text!).catch(() => undefined) : undefined;
@@ -415,8 +489,16 @@ export class MessagingService {
     try {
       const q = r0.quoted_message_id;
       const opts = q ? (q.startsWith("{") ? { quoted: JSON.parse(q) as NonNullable<SendOptions["quoted"]> } : { quotedMessageId: q }) : undefined;
-      const call =
-        r0.send_kind === "reaction"
+      const call = status
+        ? this.d.connection.sendStatus(
+            status.revoke
+              ? { revoke: status.revoke }
+              : status.media
+                ? { media: { kind: status.media, data: media!, mime: mediaInfo!.mime, fileName: mediaInfo!.originalName, caption: r0.caption ?? undefined, waveform } }
+                : { text: r0.text!, background: status.background },
+            status.only ?? this.d.statusViewers?.() ?? [],
+          )
+        : r0.send_kind === "reaction"
           ? this.d.connection.react(r0.recipient_jid, JSON.parse(r0.target!) as MessageKey, r0.text ?? "")
           : r0.send_kind === "unsend"
           ? this.d.connection.revoke(r0.recipient_jid, JSON.parse(r0.target!) as MessageKey)
@@ -425,7 +507,7 @@ export class MessagingService {
           : r0.message_type === "text"
           ? this.d.connection.sendText(r0.recipient_jid, r0.text!, link ? { ...opts, linkPreview: link } : opts)
           : this.d.connection.sendMedia(r0.recipient_jid, { kind: (r0.send_kind as MediaKind | null) ?? (r0.message_type as "image" | "document"), data: media!, mime: mediaInfo!.mime, fileName: mediaInfo!.originalName, caption: r0.caption ?? undefined, waveform }, opts);
-      const res = await this.withTimeout(call);
+      const res = await this.withTimeout(call, status ? STATUS_TIMEOUT_MS : undefined);
       const now = Date.now();
       db.transaction(() => {
         db.prepare("UPDATE outgoing_messages SET status = 'SUBMITTED', wa_message_id = ?, submitted_at = ?, updated_at = ? WHERE draft_id = ? AND status = 'SUBMITTING'").run(res.waMessageId, res.timestamp || now, now, draftId);
@@ -462,8 +544,8 @@ export class MessagingService {
     }
   }
 
-  private withTimeout<T>(p: Promise<T>): Promise<T> {
-    const ms = this.d.sendTimeoutMs ?? SEND_TIMEOUT_MS;
+  private withTimeout<T>(p: Promise<T>, atLeast = 0): Promise<T> {
+    const ms = Math.max(this.d.sendTimeoutMs ?? SEND_TIMEOUT_MS, atLeast);
     return new Promise<T>((resolve, reject) => {
       const t = setTimeout(() => reject(new Error(`send timed out after ${ms}ms`)), ms);
       p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });

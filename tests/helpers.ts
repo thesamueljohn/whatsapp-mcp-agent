@@ -9,6 +9,7 @@ import type {
   PollPayload,
   SendOptions,
   SendResult,
+  StatusPost,
   TransportEvent,
   TransportListener,
   WaTransport,
@@ -27,7 +28,7 @@ export class MockTransport implements WaTransport {
   starts = 0;
   stops = 0;
   cleared = 0;
-  sent: { jid: string; text?: string; media?: MediaPayload; poll?: PollPayload; reaction?: { key: MessageKey; emoji: string }; revoke?: MessageKey; opts?: SendOptions }[] = [];
+  sent: { jid: string; text?: string; media?: MediaPayload; poll?: PollPayload; reaction?: { key: MessageKey; emoji: string }; revoke?: MessageKey; opts?: SendOptions; status?: StatusPost; viewers?: string[] }[] = [];
   session = true;
   failSend?: Error;
   startError?: Error;
@@ -43,6 +44,11 @@ export class MockTransport implements WaTransport {
   }
   async requestPairingCode() {
     return "ABCD-1234";
+  }
+  async sendStatus(status: StatusPost, viewers: string[]): Promise<SendResult> {
+    if (this.failSend) throw this.failSend;
+    this.sent.push({ jid: "status@broadcast", status, viewers });
+    return { waMessageId: `wa${this.sent.length}`, timestamp: Date.now() };
   }
   async react(jid: string, key: MessageKey, emoji: string): Promise<SendResult> {
     if (this.failSend) throw this.failSend;

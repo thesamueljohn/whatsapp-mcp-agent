@@ -65,6 +65,9 @@ export interface MediaPayload {
 /** A message in a chat, as WhatsApp identifies it. In groups, `participant` is the sender. */
 export interface MessageKey { id: string; fromMe: boolean; participant?: string }
 
+/** A status (story) post, or with `revoke` the removal of one. */
+export interface StatusPost { text?: string; background?: string; media?: MediaPayload; revoke?: string }
+
 export interface SendOptions {
   quotedMessageId?: string;
   /** A message to quote, with its text so the quote shows what is being answered. */
@@ -83,6 +86,7 @@ export interface WaTransport {
   sendPoll(jid: string, poll: PollPayload, opts?: SendOptions): Promise<SendResult>;
   /** An empty emoji removes the reaction. */
   react(jid: string, key: MessageKey, emoji: string): Promise<SendResult>;
+  sendStatus(post: StatusPost, viewers: string[]): Promise<SendResult>;
   /** Deletes one of our own messages for everyone. */
   revoke(jid: string, key: MessageKey): Promise<SendResult>;
   setTyping?(jid: string, on: boolean, mode?: "composing" | "recording"): Promise<void>;

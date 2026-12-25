@@ -1,4 +1,4 @@
-import type { MediaPayload, MessageKey, PollPayload, SendResult, TransportListener, WaTransport } from "./transport.js";
+import type { MediaPayload, MessageKey, PollPayload, SendResult, StatusPost, TransportListener, WaTransport } from "./transport.js";
 
 /**
  * FOR LOCAL UI DEVELOPMENT ONLY (DEV_MOCK_WHATSAPP=1, refused in production). Pretends to pair and sends nothing.
@@ -43,6 +43,10 @@ export class DevTransport implements WaTransport {
   }
 
   async revoke(_jid: string, _k: MessageKey): Promise<SendResult> {
+    return { waMessageId: `DEV${Date.now()}`, timestamp: Date.now() };
+  }
+
+  async sendStatus(_p: StatusPost, _v: string[]): Promise<SendResult> {
     return { waMessageId: `DEV${Date.now()}`, timestamp: Date.now() };
   }
 

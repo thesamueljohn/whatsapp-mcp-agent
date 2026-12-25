@@ -158,6 +158,15 @@ export function mountApi(app: Express, s: Services, g: OwnerGuards, mcpUrl: stri
   app.post("/api/reply-drafts/:id/discard", read, (req, res) => void res.json({ ok: s.assistant.discardDraft(String(req.params.id)) }));
   app.post("/api/follow-ups/:id/close", read, (req, res) => void res.json({ ok: s.assistant.closeFollowUp(String(req.params.id), "owner") }));
 
+  app.get("/api/status-audience", read, (_req, res) => void res.json({ viewers: s.statusAudience.viewers().length, excluded: s.statusAudience.excluded() }));
+  app.post("/api/status-audience", read, (req, res) => {
+    const body = z.object({ add: z.string().min(1).max(100).optional(), remove: z.string().min(1).max(100).optional() }).strict().safeParse(req.body);
+    if (!body.success) return void res.status(400).json({ error: "Give a name or number" });
+    const r = s.statusAudience.update({ add: body.data.add ? [body.data.add] : [], remove: body.data.remove ? [body.data.remove] : [] });
+    if (r.status !== "ok") return void res.status(400).json({ error: r.problems.join("; ") });
+    res.json(r);
+  });
+
   app.get("/api/polls", read, (_req, res) => void res.json({ polls: s.polls.list(30, true) }));
 
   // ---- settings ----

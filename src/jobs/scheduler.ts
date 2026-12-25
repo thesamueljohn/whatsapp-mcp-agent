@@ -16,7 +16,7 @@ type Status = "PENDING_APPROVAL" | "SCHEDULED" | "RUNNING" | "DONE" | "CANCELLED
 interface Row {
   id: string; recipient_jid: string; recipient_name: string; message_type: string; text: string | null; caption: string | null;
   attachment_ids: string; attachment_hashes: string; send_as: SendAs; first_run_at: number; run_at: number; recurrence: Recurrence;
-  poll: string | null; results_of: string | null;
+  poll: string | null; results_of: string | null; status_post: string | null;
   status: Status; content_hash: string; unless_reply_since: number | null; created_by: string; approved_by: string | null; last_run_at: number | null; last_result: string | null; created_at: number;
 }
 
@@ -52,8 +52,8 @@ export interface SchedulerDeps {
   now?: () => number;
 }
 
-const hashOf = (r: Pick<Row, "recipient_jid" | "message_type" | "text" | "caption" | "attachment_hashes" | "send_as" | "first_run_at" | "recurrence" | "poll" | "results_of">) =>
-  sha256Hex(JSON.stringify([r.recipient_jid, r.message_type, r.text, r.caption, r.attachment_hashes, r.send_as, r.first_run_at, r.recurrence, ...(r.poll || r.results_of ? [r.poll, r.results_of] : [])]));
+const hashOf = (r: Pick<Row, "recipient_jid" | "message_type" | "text" | "caption" | "attachment_hashes" | "send_as" | "first_run_at" | "recurrence" | "poll" | "results_of" | "status_post">) =>
+  sha256Hex(JSON.stringify([r.recipient_jid, r.message_type, r.text, r.caption, r.attachment_hashes, r.send_as, r.first_run_at, r.recurrence, ...(r.poll || r.results_of ? [r.poll, r.results_of] : []), ...(r.status_post ? [r.status_post] : [])]));
 
 /** Sends approved content at a later time, always through MessagingService so every send safeguard applies. */
 export class Scheduler {
@@ -77,7 +77,7 @@ export class Scheduler {
     const needsApproval = this.d.settings.get("requireApproval");
     const base = {
       recipient_jid: c.jid, message_type: c.type, text: c.text, caption: c.caption, attachment_hashes: JSON.stringify(c.attachmentHashes),
-      send_as: c.sendAs, first_run_at: input.sendAt, recurrence: input.repeat ?? "none", poll: c.poll, results_of: null,
+      send_as: c.sendAs, first_run_at: input.sendAt, recurrence: input.repeat ?? "none", poll: c.poll, results_of: null, status_post: c.type === "status" ? c.target : null,
     };
     const row: Row = {
       ...base, unless_reply_since: input.unlessReplySince ?? null, id: randomUUID(), recipient_name: c.name, attachment_ids: JSON.stringify(c.attachmentIds), run_at: input.sendAt,
@@ -93,8 +93,8 @@ export class Scheduler {
   private insert(row: Row): void {
     this.d.db
       .prepare(
-        `INSERT INTO scheduled_sends (id, recipient_jid, recipient_name, message_type, text, caption, attachment_ids, attachment_hashes, send_as, first_run_at, run_at, recurrence, poll, results_of, status, content_hash, unless_reply_since, created_by, approved_by, created_at)
-         VALUES (@id, @recipient_jid, @recipient_name, @message_type, @text, @caption, @attachment_ids, @attachment_hashes, @send_as, @first_run_at, @run_at, @recurrence, @poll, @results_of, @status, @content_hash, @unless_reply_since, @created_by, @approved_by, @created_at)`,
+        `INSERT INTO scheduled_sends (id, recipient_jid, recipient_name, message_type, text, caption, attachment_ids, attachment_hashes, send_as, first_run_at, run_at, recurrence, poll, results_of, status_post, status, content_hash, unless_reply_since, created_by, approved_by, created_at)
+         VALUES (@id, @recipient_jid, @recipient_name, @message_type, @text, @caption, @attachment_ids, @attachment_hashes, @send_as, @first_run_at, @run_at, @recurrence, @poll, @results_of, @status_post, @status, @content_hash, @unless_reply_since, @created_by, @approved_by, @created_at)`,
       )
       .run(row);
   }
@@ -111,7 +111,7 @@ export class Scheduler {
     const needsApproval = this.d.settings.get("requireApproval");
     const base = {
       recipient_jid: poll.chat_jid, message_type: "poll_results", text: null, caption: null, attachment_hashes: "[]", send_as: "auto" as SendAs,
-      first_run_at: input.sendAt, recurrence: "none" as Recurrence, poll: null, results_of: JSON.stringify({ pollId: poll.id, names: input.names === true }),
+      first_run_at: input.sendAt, recurrence: "none" as Recurrence, poll: null, status_post: null, results_of: JSON.stringify({ pollId: poll.id, names: input.names === true }),
     };
     const row: Row = {
       ...base, unless_reply_since: null, id: randomUUID(), recipient_name: poll.name ?? this.d.polls!.results(poll.id)!.chat.name, attachment_ids: "[]", run_at: input.sendAt,
@@ -193,7 +193,8 @@ export class Scheduler {
       if (!summary) return this.finish(r, "FAILED", "the poll is no longer available");
     }
     const p = this.d.messaging.prepare(
-      { recipientJid: r.recipient_jid, text: summary ?? r.text ?? undefined, caption: r.caption ?? undefined, attachmentIds: ids, sendAs: r.send_as, poll: r.poll ? (JSON.parse(r.poll) as PollDef) : undefined },
+      { recipientJid: r.recipient_jid, text: summary ?? r.text ?? undefined, caption: r.caption ?? undefined, attachmentIds: ids, sendAs: r.send_as, poll: r.poll ? (JSON.parse(r.poll) as PollDef) : undefined,
+        status: r.status_post ? { background: (JSON.parse(r.status_post) as { background?: string }).background, only: (JSON.parse(r.status_post) as { only?: string[] }).only } : undefined },
       actor,
     );
     if (p.status !== "prepared") return this.finish(r, "FAILED", p.status === "invalid" ? p.error : p.status);

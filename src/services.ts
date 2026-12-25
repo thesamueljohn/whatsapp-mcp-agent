@@ -22,6 +22,7 @@ import { piperSynthesizer, type Synthesizer } from "./media/tts.js";
 import { AssistantService } from "./assistant/followups.js";
 import { SavedItems } from "./assistant/saved.js";
 import { InboxService } from "./assistant/inbox.js";
+import { StatusAudience } from "./assistant/status.js";
 import { PollService } from "./polls/service.js";
 import { EventsService } from "./assistant/events.js";
 import { OccasionService } from "./assistant/occasions.js";
@@ -57,6 +58,7 @@ export interface Services {
   assistant: AssistantService;
   polls: PollService;
   events: EventsService;
+  statusAudience: StatusAudience;
   occasions: OccasionService;
   speak?: Synthesizer;
   sentStore: SentStore;
@@ -98,7 +100,8 @@ export function createServices(env: Env, logger: Logger, overrides: { db?: Db; t
   const toVoiceNote = ffmpegVoiceConverter(env.FFMPEG_PATH, env.DATA_DIR);
   const polls = new PollService({ db, audit, sent: sentStore, directory, transport, onError: (err) => logger.warn({ err }, "poll vote failed") });
   const waveform = toVoiceNote ? ffmpegWaveform(env.FFMPEG_PATH, env.DATA_DIR) : undefined;
-  const messaging = new MessagingService({ db, audit, settings, directory, connection, media, toVoiceNote, waveform, preview: linkPreviewer({ ffmpeg: env.FFMPEG_PATH, workDir: env.DATA_DIR }), publicBaseUrl: env.PUBLIC_BASE_URL, sent: sentStore, history, polls });
+  const statusAudience = new StatusAudience({ settings, directory });
+  const messaging = new MessagingService({ statusViewers: () => statusAudience.viewers(), db, audit, settings, directory, connection, media, toVoiceNote, waveform, preview: linkPreviewer({ ffmpeg: env.FFMPEG_PATH, workDir: env.DATA_DIR }), publicBaseUrl: env.PUBLIC_BASE_URL, sent: sentStore, history, polls });
   const scheduler = new Scheduler({ db, audit, settings, messaging, mediaStore, connection, polls });
   const assistant = new AssistantService({ db, cipher, audit, directory, messaging, scheduler });
   const saved = new SavedItems({ db, directory });
@@ -129,5 +132,5 @@ export function createServices(env: Env, logger: Logger, overrides: { db?: Db; t
   const owner = new OwnerAuth(db, cipher, audit, { publicBaseUrl: env.PUBLIC_BASE_URL, setupToken: env.OWNER_SETUP_TOKEN, masterKeyB64: env.DATA_ENCRYPTION_KEY });
   const provider = createOidcProvider({ issuer: env.PUBLIC_BASE_URL, mcpUrl, cimdAllowedHosts: env.CIMD_ALLOWED_HOSTS, masterKeyB64: env.DATA_ENCRYPTION_KEY, db, cipher });
   const verifier = createTokenVerifier(provider, mcpUrl);
-  return { env, db, cipher, settings, audit, directory, history, transport, connection, media, mediaStore, uploads, outbox, inbox, assistant, saved, polls, events, occasions, speak, sentStore, messaging, scheduler, batches, conversations, owner, provider, verifier, mcpUrl };
+  return { env, db, cipher, settings, audit, directory, history, transport, connection, media, mediaStore, uploads, outbox, inbox, assistant, saved, polls, events, statusAudience, occasions, speak, sentStore, messaging, scheduler, batches, conversations, owner, provider, verifier, mcpUrl };
 }

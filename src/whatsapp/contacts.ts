@@ -63,6 +63,11 @@ export class ContactsDirectory {
     return (this.db.prepare("SELECT ts FROM last_incoming WHERE jid = ?").get(jid) as { ts: number } | undefined)?.ts ?? 0;
   }
 
+  /** Phone-number ids of everyone saved by name in the address book. */
+  savedContactJids(): string[] {
+    return (this.db.prepare("SELECT jid FROM contacts WHERE is_group = 0 AND display_name IS NOT NULL AND jid LIKE '%@s.whatsapp.net'").all() as { jid: string }[]).map((r) => r.jid);
+  }
+
   /** Best display name for a chat id. */
   nameFor(jid: string): string {
     return this.candidateFor(jid, "name")?.name ?? jid;
