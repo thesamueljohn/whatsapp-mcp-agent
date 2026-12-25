@@ -5,7 +5,7 @@ import { safeFetch } from "../media/fetch-url.js";
 import { MediaError } from "../media/validate.js";
 import { SsrfError } from "../security/ssrf.js";
 import type { McpDeps } from "./server.js";
-import type { SendAs } from "../approvals/messaging.js";
+import { MAX_TEXT, type SendAs } from "../approvals/messaging.js";
 
 export type Scope = "whatsapp:read" | "whatsapp:send" | "media:upload";
 
@@ -164,7 +164,7 @@ export function registerTools(server: McpServer, deps: McpDeps, auth: AuthInfo |
       inputSchema: z.object({
         recipient_jid: z.string().max(100).optional(),
         recipient: z.string().max(100).optional(),
-        text: z.string().max(4096).optional(),
+        text: z.string().max(MAX_TEXT).optional(),
         caption: z.string().max(4096).optional(),
         attachment_ids: z.array(z.string().max(64)).max(1).optional(),
         send_as_document: z.boolean().optional().describe("Send an image as a document to preserve original quality"),
@@ -235,7 +235,7 @@ export function registerTools(server: McpServer, deps: McpDeps, auth: AuthInfo |
       inputSchema: z.object({
         recipient_jid: z.string().max(100).optional(),
         recipient: z.string().max(100).optional(),
-        text: z.string().max(4096).optional(),
+        text: z.string().max(MAX_TEXT).optional(),
         caption: z.string().max(4096).optional(),
         attachment_ids: z.array(z.string().max(64)).max(1).optional(),
         send_as: z.enum(["auto", "image", "document", "video", "audio", "voice_note"]).optional(),
@@ -474,7 +474,7 @@ export function registerTools(server: McpServer, deps: McpDeps, auth: AuthInfo |
       inputSchema: z.object({
         recipients: z.array(z.string().min(1).max(100)).max(200).optional(),
         list: z.string().max(60).optional(),
-        text: z.string().max(4096).optional(),
+        text: z.string().max(MAX_TEXT).optional(),
         attachment_ids: z.array(z.string().max(64)).max(1).optional(),
         send_as: z.enum(["auto", "image", "document", "video", "audio", "voice_note"]).optional(),
       }),

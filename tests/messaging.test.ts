@@ -72,7 +72,7 @@ describe("prepare", () => {
     expect(svc.prepare({ recipient: "Nobody", text: "x" }, "c").status).toBe("not_found");
     expect(svc.prepare({ recipientJid: JOHN }, "c").status).toBe("invalid");
     expect(svc.prepare({ recipientJid: "bad jid" , text: "x" }, "c").status).toBe("invalid");
-    expect(svc.prepare({ recipientJid: JOHN, text: "x".repeat(5000) }, "c").status).toBe("invalid");
+    expect(svc.prepare({ recipientJid: JOHN, text: "x".repeat(16_001) }, "c").status).toBe("invalid");
     expect(svc.prepare({ recipientJid: JOHN, text: "x", attachmentIds: ["nope"] }, "c").status).toBe("invalid");
   });
 });

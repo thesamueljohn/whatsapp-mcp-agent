@@ -118,7 +118,9 @@ const UNSEND_WINDOW_MS = 48 * 3_600_000;
 const DRAFT_TTL_MS = 15 * 60_000;
 const APPROVAL_TTL_MS = 10 * 60_000;
 const SEND_TIMEOUT_MS = 30_000;
-const MAX_TEXT = 4096;
+/** WhatsApp takes long text messages; captions under media stay short. */
+export const MAX_TEXT = 16_000;
+const MAX_CAPTION = 4096;
 const RANK: Record<string, number> = { SUBMITTED: 1, DELIVERED: 2, READ: 3 };
 
 export interface MessagingDeps {
@@ -222,7 +224,8 @@ export class MessagingService {
     if (ids.length > 1) return { status: "invalid", error: "only one attachment per message is supported" };
     const text = input.text?.trim() || null;
     const caption = input.caption?.trim() || null;
-    if ((text?.length ?? 0) > MAX_TEXT || (caption?.length ?? 0) > MAX_TEXT) return { status: "invalid", error: `text exceeds ${MAX_TEXT} characters` };
+    if ((text?.length ?? 0) > MAX_TEXT) return { status: "invalid", error: `text exceeds ${MAX_TEXT} characters` };
+    if ((caption?.length ?? 0) > MAX_CAPTION) return { status: "invalid", error: `caption exceeds ${MAX_CAPTION} characters` };
     let type: MessageType = "text";
     const attachmentHashes: string[] = [];
     if (ids.length === 0) {
