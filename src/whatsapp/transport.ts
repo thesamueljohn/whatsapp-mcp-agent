@@ -25,6 +25,8 @@ export interface IncomingMessage {
   text?: string;
   /** A vote on one of our polls, still encrypted. Only live messages carry it. */
   pollVote?: { pollId: string; enc: { encPayload: Uint8Array; encIv: Uint8Array }; creatorJids: string[]; voterJids: string[] };
+  /** Present on live documents, photos, videos and audio: what is needed to fetch the file later. */
+  file?: { kind: "document" | "image" | "video" | "audio"; name: string; mime: string; size: number; raw: Uint8Array };
   /** Present on live voice notes/audio and images. Nothing is downloaded unless `load` is called. */
   media?: { kind: "audio" | "image"; size: number; load: () => Promise<Buffer> };
 }
@@ -91,6 +93,8 @@ export interface WaTransport {
   /** An empty emoji removes the reaction. */
   react(jid: string, key: MessageKey, emoji: string): Promise<SendResult>;
   sendStatus(post: StatusPost, viewers: string[]): Promise<SendResult>;
+  /** Downloads a file that was recorded earlier. */
+  downloadFile?(chatJid: string, messageId: string, raw: Uint8Array): Promise<Buffer>;
   /** For each person, the id to mention them by in this group, or null if they are not in it. Members are not kept. */
   resolveMentions(groupJid: string, people: Mentionable[]): Promise<(string | null)[]>;
   /** Deletes one of our own messages for everyone. */

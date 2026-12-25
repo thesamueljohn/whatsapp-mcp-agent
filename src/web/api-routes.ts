@@ -187,6 +187,7 @@ export function mountApi(app: Express, s: Services, g: OwnerGuards, mcpUrl: stri
     }
     if (values.historySyncEnabled === false && purgeHistory) {
       s.history.clear();
+      s.files.clear();
       s.audit.record("owner", "history.purge");
     }
     res.json(s.settings.all());

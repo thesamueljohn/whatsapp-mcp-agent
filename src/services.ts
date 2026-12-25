@@ -23,6 +23,7 @@ import { AssistantService } from "./assistant/followups.js";
 import { SavedItems } from "./assistant/saved.js";
 import { InboxService } from "./assistant/inbox.js";
 import { StatusAudience } from "./assistant/status.js";
+import { FilesService } from "./assistant/files.js";
 import { PollService } from "./polls/service.js";
 import { EventsService } from "./assistant/events.js";
 import { OccasionService } from "./assistant/occasions.js";
@@ -58,6 +59,7 @@ export interface Services {
   assistant: AssistantService;
   polls: PollService;
   events: EventsService;
+  files: FilesService;
   statusAudience: StatusAudience;
   occasions: OccasionService;
   speak?: Synthesizer;
@@ -105,6 +107,7 @@ export function createServices(env: Env, logger: Logger, overrides: { db?: Db; t
   const scheduler = new Scheduler({ db, audit, settings, messaging, mediaStore, connection, polls });
   const assistant = new AssistantService({ db, cipher, audit, directory, messaging, scheduler });
   const saved = new SavedItems({ db, directory });
+  const files = new FilesService({ db, cipher, settings, directory, mediaStore, transport });
   const events = new EventsService({ messaging, scheduler });
   const occasions = new OccasionService({ db, directory, messaging });
   const batches = new BatchService({ db, audit, settings, directory, messaging, mediaStore, connection, publicBaseUrl: env.PUBLIC_BASE_URL });
@@ -126,11 +129,12 @@ export function createServices(env: Env, logger: Logger, overrides: { db?: Db; t
       conversations.handleIncoming(m);
       inbox.handleIncoming(m);
       polls.handleIncoming(m);
+      files.record(m);
     },
   });
   const mcpUrl = `${env.PUBLIC_BASE_URL}/mcp`;
   const owner = new OwnerAuth(db, cipher, audit, { publicBaseUrl: env.PUBLIC_BASE_URL, setupToken: env.OWNER_SETUP_TOKEN, masterKeyB64: env.DATA_ENCRYPTION_KEY });
   const provider = createOidcProvider({ issuer: env.PUBLIC_BASE_URL, mcpUrl, cimdAllowedHosts: env.CIMD_ALLOWED_HOSTS, masterKeyB64: env.DATA_ENCRYPTION_KEY, db, cipher });
   const verifier = createTokenVerifier(provider, mcpUrl);
-  return { env, db, cipher, settings, audit, directory, history, transport, connection, media, mediaStore, uploads, outbox, inbox, assistant, saved, polls, events, statusAudience, occasions, speak, sentStore, messaging, scheduler, batches, conversations, owner, provider, verifier, mcpUrl };
+  return { env, db, cipher, settings, audit, directory, history, transport, connection, media, mediaStore, uploads, outbox, inbox, assistant, saved, polls, events, files, statusAudience, occasions, speak, sentStore, messaging, scheduler, batches, conversations, owner, provider, verifier, mcpUrl };
 }

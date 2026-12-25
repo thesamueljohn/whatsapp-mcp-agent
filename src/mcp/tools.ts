@@ -394,6 +394,50 @@ export function registerTools(server: McpServer, deps: McpDeps, auth: AuthInfo |
   );
 
   server.registerTool(
+    "find_files",
+    {
+      title: "Find files people sent",
+      description: `Documents, photos, videos and audio that people sent while message history was on, newest first. Filter by person (name or number), words in the file name or caption, kind and age in days. Nothing is downloaded by searching. ${UNTRUSTED}`,
+      inputSchema: z.object({ person: z.string().max(100).optional(), words: z.string().max(100).optional(), kind: z.enum(["document", "image", "video", "audio"]).optional(), days: z.number().int().min(1).max(365).default(30), limit: z.number().int().min(1).max(50).default(20) }),
+      outputSchema: out({ status: z.string() }),
+      annotations: READ,
+    },
+    guarded<{ person?: string; words?: string; kind?: string; days: number; limit: number }>("whatsapp:read", ({ person, words, kind, days, limit }) => {
+      let jid: string | undefined;
+      if (person) {
+        const r = services.directory.resolve(person);
+        if (r.status === "ambiguous") return result({ status: "ambiguous", candidates: r.candidates.map((c) => ({ jid: c.jid, name: c.name })) }, "Several contacts match. Ask the user which one.");
+        if (r.status !== "resolved") return result({ status: "not_found" }, "No such contact.", true);
+        jid = services.directory.canonicalJid(r.recipient.jid);
+      }
+      return result({ status: "ok", files: services.files.find({ jid, words, kind, days, limit }), notice: historyNote() });
+    }),
+  );
+
+  server.registerTool(
+    "get_file",
+    {
+      title: "Fetch a file someone sent",
+      description: `Downloads one file found with find_files. Returns an attachment_id (to send it on with prepare_message, only if the user asks) and a link the owner can open after signing in. Pictures are also attached for you to look at. ${UNTRUSTED}`,
+      inputSchema: z.object({ file_id: z.string().uuid() }),
+      outputSchema: out({ status: z.string() }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    guarded<{ file_id: string }>("media:upload", async ({ file_id }) => {
+      try {
+        const { media, data } = await services.files.fetch(file_id);
+        services.audit.record(actor, "file.fetch", media.id, { size: media.size });
+        const base = result({ status: "ok", ...mediaOut(media), open_url: `${services.env.PUBLIC_BASE_URL}/media/${media.id}/preview` });
+        if (media.kind !== "image" || data.length > 5 * 1_048_576) return base;
+        return { ...base, content: [...base.content, { type: "image" as const, data: data.toString("base64"), mimeType: media.mime }] };
+      } catch (e) {
+        const msg = e instanceof Error ? e.message.slice(0, 200) : "could not fetch that file";
+        return result({ status: "failed", error: msg }, msg, true);
+      }
+    }),
+  );
+
+  server.registerTool(
     "list_scheduled_messages",
     {
       title: "List scheduled messages",

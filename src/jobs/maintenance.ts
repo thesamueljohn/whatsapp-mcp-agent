@@ -14,6 +14,7 @@ export function startMaintenance(s: Services, logger: Logger, everyMs = 5 * 60_0
       s.db.prepare("UPDATE drafts SET status = 'EXPIRED' WHERE status IN ('DRAFT','AWAITING_APPROVAL','APPROVED') AND expires_at < ?").run(now);
       s.conversations.purge(now - s.settings.get("messageRetentionDays") * 86_400_000);
       s.sentStore.purgeOlderThan(now - 7 * 86_400_000);
+      s.files.purge(now - s.settings.get("messageRetentionDays") * 86_400_000);
       s.polls.purge(now - s.settings.get("messageRetentionDays") * 86_400_000);
       s.assistant.purge(now - s.settings.get("messageRetentionDays") * 86_400_000);
       s.history.purgeOlderThan(now - s.settings.get("messageRetentionDays") * 86_400_000);

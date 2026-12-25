@@ -51,6 +51,26 @@ function incomingMedia(m: WAMessage, download: () => Promise<Buffer>): IncomingM
   return { kind, size: Number(part.fileLength ?? 0), load: download };
 }
 
+function fileOf(m: WAMessage): IncomingMessage["file"] {
+  const msg = normalizeMessageContent(m.message);
+  if (!msg || m.message?.viewOnceMessage || m.message?.viewOnceMessageV2 || m.message?.viewOnceMessageV2Extension) return undefined;
+  const found = (
+    [
+      ["document", msg.documentMessage],
+      ["image", msg.imageMessage],
+      ["video", msg.videoMessage],
+      ["audio", msg.audioMessage],
+    ] as const
+  ).find(([, part]) => part);
+  if (!found) return undefined;
+  const [kind, part] = found;
+  if (!part || (part as { viewOnce?: boolean | null }).viewOnce) return undefined;
+  const mime = part.mimetype ?? "application/octet-stream";
+  const ext = mime.split(";")[0]!.split("/")[1] ?? "bin";
+  const name = (kind === "document" ? msg.documentMessage?.fileName : undefined) ?? `${kind}.${ext === "jpeg" ? "jpg" : ext}`;
+  return { kind, name, mime, size: Number(part.fileLength ?? 0), raw: proto.Message.encode(msg).finish() };
+}
+
 /** The pieces needed to read a vote. WhatsApp may name people by phone number or by LID, so every form is offered. */
 function pollVoteOf(m: WAMessage, me: { id?: string; lid?: string } | undefined): IncomingMessage["pollVote"] {
   const update = normalizeMessageContent(m.message)?.pollUpdateMessage;
@@ -183,7 +203,7 @@ export class BaileysTransport implements WaTransport {
         const m = toIncoming(raw);
         if (!m) return [];
         const media = incomingMedia(raw, () => downloadMediaMessage(raw, "buffer", {}, { logger: log, reuploadRequest: sock.updateMediaMessage }));
-        return [{ ...m, media, pollVote: pollVoteOf(raw, sock.user) }];
+        return [{ ...m, media, file: fileOf(raw), pollVote: pollVoteOf(raw, sock.user) }];
       });
       if (msgs.length) listener({ type: "messages", messages: msgs, history: false });
     });
@@ -273,6 +293,13 @@ export class BaileysTransport implements WaTransport {
       }
     }
     return undefined;
+  }
+
+  async downloadFile(chatJid: string, messageId: string, raw: Uint8Array): Promise<Buffer> {
+    const sock = this.sock;
+    if (!sock) throw new Error("WhatsApp is not connected");
+    const message = { key: { remoteJid: chatJid, id: messageId, fromMe: false }, message: proto.Message.decode(raw) } as WAMessage;
+    return downloadMediaMessage(message, "buffer", {}, { logger: this.opts.logger, reuploadRequest: sock.updateMediaMessage });
   }
 
   async resolveMentions(groupJid: string, people: Mentionable[]): Promise<(string | null)[]> {

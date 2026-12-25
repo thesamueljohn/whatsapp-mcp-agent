@@ -47,6 +47,7 @@ export class MockTransport implements WaTransport {
   }
   /** Ids of people who are "in" every group, for mention tests. */
   groupMembers: string[] = [];
+  downloadFile?: (chatJid: string, messageId: string, raw: Uint8Array) => Promise<Buffer>;
   async resolveMentions(_g: string, people: { jid: string }[]): Promise<(string | null)[]> {
     return people.map((p) => (this.groupMembers.includes(p.jid) ? p.jid : null));
   }
