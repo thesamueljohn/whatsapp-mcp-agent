@@ -88,7 +88,7 @@ Deploying from GitHub: connect the repo to the service and enable "wait for CI" 
 
 ## Backups and restore
 
-Every 24 hours the server writes an encrypted, consistent snapshot of the database to `DATA_DIR/backups` (newest 7 kept). Backups use `DATA_ENCRYPTION_KEY`. They live on the same volume, so **also copy them off the volume** (e.g. `railway volume files` / `railway ssh`) to survive volume loss. Media files are temporary and not backed up.
+Every 24 hours the server writes an encrypted, consistent snapshot of the database to `DATA_DIR/backups` (newest 2 kept). Backups use `DATA_ENCRYPTION_KEY`. They live on the same volume, so **also copy them off the volume** (e.g. `railway volume files` / `railway ssh`) to survive volume loss. Media files are temporary and not backed up.
 
 Restore (stop the service first):
 

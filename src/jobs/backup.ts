@@ -6,16 +6,25 @@ import type { Cipher } from "../security/crypto.js";
 
 const AAD = "backup:v1";
 const SQLITE_MAGIC = Buffer.from("SQLite format 3\0", "latin1");
+/** Two copies: the data volume is small, and each one is as large as the database. */
+export const KEEP_BACKUPS = 2;
 
 /** Consistent online snapshot (VACUUM INTO), encrypted with the data key. Returns the backup path. */
-export function createBackup(db: Db, cipher: Cipher, dir: string, keep = 7, now = Date.now()): string {
+export function createBackup(db: Db, cipher: Cipher, dir: string, keep = KEEP_BACKUPS, now = Date.now()): string {
   mkdirSync(dir, { recursive: true });
+  // Make room before writing: a full disk would otherwise never get a new backup.
+  tidyBackups(cipher, dir, Math.max(1, keep - 1));
   const stamp = new Date(now).toISOString().replace(/[:.]/g, "-");
   const tmp = join(dir, `.snapshot-${stamp}.db`);
   try {
     db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
     const out = join(dir, `app-${stamp}.db.enc`);
-    writeFileSync(out, cipher.encrypt(readFileSync(tmp), AAD), { mode: 0o600 });
+    try {
+      writeFileSync(out, cipher.encrypt(readFileSync(tmp), AAD), { mode: 0o600 });
+    } catch (e) {
+      rmSync(out, { force: true });
+      throw e;
+    }
     prune(dir, keep);
     return out;
   } finally {
@@ -25,6 +34,26 @@ export function createBackup(db: Db, cipher: Cipher, dir: string, keep = 7, now 
 
 export function listBackups(dir: string): string[] {
   return existsSync(dir) ? readdirSync(dir).filter((f) => /^app-.*\.db\.enc$/.test(f)).sort() : [];
+}
+
+/**
+ * Removes half-written files (they do not decrypt) and all but the newest `keep`.
+ * Nothing is removed unless at least one backup reads correctly, so a wrong key cannot wipe them.
+ */
+export function tidyBackups(cipher: Cipher, dir: string, keep = KEEP_BACKUPS): void {
+  const readable = (f: string) => {
+    try {
+      cipher.decrypt(readFileSync(join(dir, f), "utf8"), AAD);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const all = listBackups(dir);
+  const good = all.filter(readable);
+  if (good.length === 0) return;
+  for (const f of all) if (!good.includes(f)) rmSync(join(dir, f), { force: true });
+  prune(dir, keep);
 }
 
 function prune(dir: string, keep: number): void {

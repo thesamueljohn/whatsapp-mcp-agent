@@ -859,7 +859,9 @@ ${b.recipients.map((x) => `- ${x.name}`).join("\n")}`,
         services.audit.record(actor, "media.create_voice", m.id, { size: m.size, chars: text.length });
         return result(mediaOut(m));
       } catch (e) {
-        return mediaFailure(e instanceof MediaError ? e : new MediaError("Could not make the voice note", "invalid"));
+        const why = (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").slice(0, 400);
+        services.audit.record(actor, "media.create_voice.failed", undefined, { reason: why });
+        return mediaFailure(new MediaError(`Could not make the voice note: ${why}`, "invalid"));
       }
     }),
   );

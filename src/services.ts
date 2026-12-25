@@ -1,4 +1,4 @@
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type Provider from "oidc-provider";
 import type { Logger } from "pino";
@@ -99,11 +99,11 @@ export function createServices(env: Env, logger: Logger, overrides: { db?: Db; t
   const uploads = new UploadSessions(db, env.PUBLIC_BASE_URL);
   const outbox = new Outbox(resolve(env.OUTBOX_DIR ?? join(homedir(), "Documents", "WhatsApp Outbox")), env.MAX_UPLOAD_MB * 1_048_576);
   const media: MediaResolver = overrides.media ?? mediaStore;
-  const toVoiceNote = ffmpegVoiceConverter(env.FFMPEG_PATH, env.DATA_DIR);
+  const toVoiceNote = ffmpegVoiceConverter(env.FFMPEG_PATH, tmpdir());
   const polls = new PollService({ db, audit, sent: sentStore, directory, transport, onError: (err) => logger.warn({ err }, "poll vote failed") });
-  const waveform = toVoiceNote ? ffmpegWaveform(env.FFMPEG_PATH, env.DATA_DIR) : undefined;
+  const waveform = toVoiceNote ? ffmpegWaveform(env.FFMPEG_PATH, tmpdir()) : undefined;
   const statusAudience = new StatusAudience({ settings, directory });
-  const messaging = new MessagingService({ statusViewers: () => statusAudience.viewers(), db, audit, settings, directory, connection, media, toVoiceNote, waveform, preview: linkPreviewer({ ffmpeg: env.FFMPEG_PATH, workDir: env.DATA_DIR }), publicBaseUrl: env.PUBLIC_BASE_URL, sent: sentStore, history, polls });
+  const messaging = new MessagingService({ statusViewers: () => statusAudience.viewers(), db, audit, settings, directory, connection, media, toVoiceNote, waveform, preview: linkPreviewer({ ffmpeg: env.FFMPEG_PATH, workDir: tmpdir() }), publicBaseUrl: env.PUBLIC_BASE_URL, sent: sentStore, history, polls });
   const scheduler = new Scheduler({ db, audit, settings, messaging, mediaStore, connection, polls });
   const assistant = new AssistantService({ db, cipher, audit, directory, messaging, scheduler });
   const saved = new SavedItems({ db, directory });
@@ -112,9 +112,9 @@ export function createServices(env: Env, logger: Logger, overrides: { db?: Db; t
   const occasions = new OccasionService({ db, directory, messaging });
   const batches = new BatchService({ db, audit, settings, directory, messaging, mediaStore, connection, publicBaseUrl: env.PUBLIC_BASE_URL });
   const transcribe = whisperTranscriber({
-    ffmpeg: env.FFMPEG_PATH, whisper: env.WHISPER_PATH, model: env.WHISPER_MODEL || join(env.DATA_DIR, "whisper", "ggml-base.bin"), language: env.WHISPER_LANGUAGE, workDir: env.DATA_DIR, minFreeBytes: env.WHISPER_MIN_FREE_MB * 1_048_576,
+    ffmpeg: env.FFMPEG_PATH, whisper: env.WHISPER_PATH, model: env.WHISPER_MODEL || join(env.DATA_DIR, "whisper", "ggml-base.bin"), language: env.WHISPER_LANGUAGE, workDir: tmpdir(), minFreeBytes: env.WHISPER_MIN_FREE_MB * 1_048_576,
   });
-  const speak = piperSynthesizer({ piper: env.PIPER_PATH, model: env.PIPER_MODEL || join(env.DATA_DIR, "tts", "voice.onnx"), workDir: env.DATA_DIR, toVoiceNote });
+  const speak = piperSynthesizer({ piper: env.PIPER_PATH, model: env.PIPER_MODEL || join(env.DATA_DIR, "tts", "voice.onnx"), workDir: tmpdir(), toVoiceNote });
   logger.info({ voiceTranscription: transcribe !== undefined, textToSpeech: speak !== undefined }, "voice features");
   // The owner can switch transcription off in Settings; the work is then skipped rather than queued.
   const transcribeIfOn: Transcriber | undefined = transcribe && ((audio) => (settings.get("voiceTranscription") ? transcribe(audio) : Promise.resolve("")));

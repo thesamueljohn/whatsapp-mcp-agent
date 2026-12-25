@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { openDb } from "../src/database/db.js";
 import { migrate } from "../src/database/migrate.js";
-import { createBackup, lastBackupTime, listBackups, restoreBackup } from "../src/jobs/backup.js";
+import { createBackup, lastBackupTime, listBackups, restoreBackup, tidyBackups } from "../src/jobs/backup.js";
 import { newCipher } from "./helpers.js";
 
 const setup = () => {
@@ -64,5 +64,17 @@ describe("encrypted backups", () => {
     expect(left[0]).toContain("2026-01-03");
     expect(lastBackupTime(join(dir, "backups"))).toBe(Date.UTC(2026, 0, 5));
     expect(lastBackupTime(join(dir, "nothing"))).toBe(0);
+  });
+
+  it("keeps two by default and removes half-written files, but nothing when none can be read", () => {
+    const { dir, db, cipher } = setup();
+    const out = join(dir, "backups");
+    for (let i = 0; i < 4; i++) createBackup(db, cipher, out, undefined, Date.UTC(2026, 0, 1 + i));
+    expect(listBackups(out)).toHaveLength(2);
+    writeFileSync(join(out, "app-2026-02-01T00-00-00-000Z.db.enc"), "half");
+    tidyBackups(newCipher(), out);
+    expect(listBackups(out)).toHaveLength(3); // wrong key: leave everything alone
+    tidyBackups(cipher, out);
+    expect(listBackups(out).map((f) => f.slice(4, 14))).toEqual(["2026-01-03", "2026-01-04"]);
   });
 });

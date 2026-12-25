@@ -1,7 +1,7 @@
 import type { Logger } from "pino";
 import { join } from "node:path";
 import type { Services } from "../services.js";
-import { createBackup, lastBackupTime } from "./backup.js";
+import { createBackup, lastBackupTime, tidyBackups } from "./backup.js";
 
 /** Periodic housekeeping: expired sessions/tokens/drafts and message-history retention. Returns a stop function. */
 export function startMaintenance(s: Services, logger: Logger, everyMs = 5 * 60_000): () => void {
@@ -31,6 +31,11 @@ export function startMaintenance(s: Services, logger: Logger, everyMs = 5 * 60_0
       logger.error({ err }, "backup failed");
     }
   };
+  try {
+    tidyBackups(s.cipher, backupDir);
+  } catch (err) {
+    logger.error({ err }, "backup tidy failed");
+  }
   run();
   setTimeout(backupIfDue, 60_000).unref();
   const t = setInterval(() => { run(); backupIfDue(); }, everyMs);

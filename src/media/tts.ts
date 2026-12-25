@@ -19,13 +19,15 @@ export function piperSynthesizer(o: { piper: string; model: string; workDir: str
     try {
       const wav = join(dir, "speech.wav");
       await new Promise<void>((resolve, reject) => {
-        const child = spawn(o.piper, ["--model", o.model, "--output_file", wav], { stdio: ["pipe", "ignore", "ignore"] });
+        const child = spawn(o.piper, ["--model", o.model, "--output_file", wav], { stdio: ["pipe", "ignore", "pipe"] });
+        let errors = "";
+        child.stderr.on("data", (c: Buffer) => (errors = (errors + c.toString()).slice(-300)));
         const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error("speech took too long")); }, 90_000);
         child.on("error", (e) => { clearTimeout(timer); reject(e); });
-        child.on("close", (code) => {
+        child.on("close", (code, signal) => {
           clearTimeout(timer);
           if (code === 0) resolve();
-          else reject(new Error("speech failed"));
+          else reject(new Error(`speech program stopped (${signal ?? `exit ${code}`})${errors ? `: ${errors.trim()}` : ""}`));
         });
         child.stdin.end(text.replace(/\s+/g, " "));
       });
