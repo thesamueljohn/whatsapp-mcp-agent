@@ -30,6 +30,8 @@ const schema = z.object({
   PIPER_MODEL: z.string().optional(),
   /** Transcription is skipped, not attempted, when less memory than this is free. */
   WHISPER_MIN_FREE_MB: z.coerce.number().int().min(0).max(4096).default(400),
+  /** Secret ntfy topic URL for alerts to the owner's phone. Off when unset. */
+  NTFY_URL: z.string().url().startsWith("https://").optional(),
   MAX_UPLOAD_MB: z.coerce.number().min(1).max(64).default(16),
   /** Local UI development only: replaces WhatsApp with a fake transport. Refused in production. */
   DEV_MOCK_WHATSAPP: z.enum(["0", "1"]).default("0"),

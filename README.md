@@ -164,6 +164,26 @@ Claude can react to a message with an emoji, reply with a real quote (the quoted
 
 Save dates ("Ada's birthday is 30 December"), and the **occasion greetings** command drafts a message for each one coming up into the Drafts tab for you to review. Nothing is sent without you.
 
+### Link previews
+
+A message with an `https` link gets a preview card (title, description and picture). The server fetches the page itself, public addresses only. If that fails the message is sent without a card.
+
+### Status posts
+
+Claude can post text, a photo, a video or a voice note to your status, now or later, and delete it again. Contacts saved by name see it, except those you exclude under **Settings > Status posts**; you can also name just a few people. There is no confirm step while message approval is off. At most 10 posts a day. People only see it if they have your number saved. Posting to thousands of people is heavy for an unofficial client and can get an account restricted.
+
+### Mentions
+
+In group messages Claude can notify people ("@Ada bring the keys"). Membership is checked at send time; if someone named is not in the group nothing is sent.
+
+### Files people sent you
+
+While message history is on, documents, photos, videos and audio that arrive are indexed, not downloaded. Ask for "the PDF Tolu sent on Monday" and it is fetched into your media library. The index follows the history retention period.
+
+### Alerts on your phone
+
+Install the **ntfy** app, subscribe to a long random topic name, and set `NTFY_URL=https://ntfy.sh/<that-name>` on the server. You are told about disconnections over 5 minutes, re-linking, scheduled messages that were not sent, and follow-ups falling due. Alerts contain no names or message text. Anyone who knows the topic name can read them, so keep it secret. A server that is down cannot report itself; point a free uptime monitor at `/healthz` for that.
+
 ### Voice
 
 - **Text to voice note:** Claude can speak text with a built-in synthetic voice (Piper) and send or schedule it as a voice note. It is not your own voice and is never presented as a real recording.
