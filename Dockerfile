@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Single long-running process. NOT for serverless: the WhatsApp socket must stay up.
 
-FROM node:24-slim AS base
+FROM node:25-slim AS base
 WORKDIR /app
 
 # Production dependencies. better-sqlite3 ships prebuilt binaries, so install scripts (node-gyp) are skipped.
