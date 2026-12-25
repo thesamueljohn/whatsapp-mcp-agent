@@ -39,15 +39,17 @@ RUN mkdir -p /out && ( \
       && echo "${WHISPER_MODEL_SHA}  /out/model.bin" | sha256sum -c - \
     ) || (echo "whisper.cpp unavailable: voice transcription will be off" && rm -rf /out/*)
 
-# Text to speech: Piper with one stock British voice (about 60 MB).
+# Text to speech: Piper with one stock British voice (about 60 MB). The voice is pinned to v1.0.0: newer voice
+# files use sounds this Piper release cannot read. The build speaks a test line, so a mismatch switches the feature off.
 FROM debian:bookworm-slim AS piper
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && rm -rf /var/lib/apt/lists/*
 RUN mkdir -p /out && ( \
       curl -fsSL https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz | tar xz -C /out \
       && mkdir -p /out/voice \
-      && curl -fsSL -o /out/voice/voice.onnx https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/alan/medium/en_GB-alan-medium.onnx \
-      && echo "149984ff0aedb53d9d5a0051f5ce5d0532bca5237d7a8f16ec624d4d98904dd1  /out/voice/voice.onnx" | sha256sum -c - \
-      && curl -fsSL -o /out/voice/voice.onnx.json https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/alan/medium/en_GB-alan-medium.onnx.json \
+      && curl -fsSL -o /out/voice/voice.onnx https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_GB/alan/medium/en_GB-alan-medium.onnx \
+      && echo "0a309668932205e762801f1efc2736cd4b0120329622adf62be09e56339d3330  /out/voice/voice.onnx" | sha256sum -c - \
+      && curl -fsSL -o /out/voice/voice.onnx.json https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_GB/alan/medium/en_GB-alan-medium.onnx.json \
+      && echo "build check" | /out/piper/piper --model /out/voice/voice.onnx --output_file /tmp/check.wav \
     ) || (echo "piper unavailable: text to voice will be off" && rm -rf /out/*)
 
 FROM base AS runtime
