@@ -172,6 +172,7 @@ export function registerTools(server: McpServer, deps: McpDeps, auth: AuthInfo |
         quoted_message_id: z.string().max(100).optional().describe("Reply to this message (its id from get_recent_messages); the quote shows its text"),
         poll: pollShape.optional(),
         status: statusShape.optional(),
+        mentions: z.array(z.string().min(1).max(60)).max(20).optional().describe("Group text messages only: people to notify. Write each as @Name in the text, spelled the same as here. They must be in the group."),
         reaction: z
           .object({ message_id: z.string().max(100), emoji: z.string().max(8), from_me: z.boolean().default(false), sender_jid: z.string().max(100).optional() })
           .optional()
@@ -181,10 +182,10 @@ export function registerTools(server: McpServer, deps: McpDeps, auth: AuthInfo |
       outputSchema: out({ status: z.string() }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    guarded<{ recipient_jid?: string; recipient?: string; text?: string; caption?: string; attachment_ids?: string[]; send_as_document?: boolean; send_as?: SendAs; quoted_message_id?: string; poll?: PollArg; reaction?: { message_id: string; emoji: string; from_me: boolean; sender_jid?: string }; unsend_message_id?: string; status?: { background?: string; only?: string[] } }>(
+    guarded<{ recipient_jid?: string; recipient?: string; text?: string; caption?: string; attachment_ids?: string[]; send_as_document?: boolean; send_as?: SendAs; quoted_message_id?: string; poll?: PollArg; reaction?: { message_id: string; emoji: string; from_me: boolean; sender_jid?: string }; unsend_message_id?: string; status?: { background?: string; only?: string[] }; mentions?: string[] }>(
       "whatsapp:send",
       (a) => {
-        const r = messaging.prepare({ recipientJid: a.recipient_jid, recipient: a.recipient, text: a.text, caption: a.caption, attachmentIds: a.attachment_ids, sendAsDocument: a.send_as_document, sendAs: a.send_as, quotedMessageId: a.quoted_message_id, poll: toPoll(a.poll), status: a.status,
+        const r = messaging.prepare({ recipientJid: a.recipient_jid, recipient: a.recipient, text: a.text, caption: a.caption, attachmentIds: a.attachment_ids, sendAsDocument: a.send_as_document, sendAs: a.send_as, quotedMessageId: a.quoted_message_id, poll: toPoll(a.poll), status: a.status, mentions: a.mentions,
           action: a.reaction ? { kind: "react", messageId: a.reaction.message_id, emoji: a.reaction.emoji, fromMe: a.reaction.from_me, participant: a.reaction.sender_jid } : a.unsend_message_id ? { kind: "unsend", messageId: a.unsend_message_id } : undefined }, actor);
         if (r.status === "prepared") {
           const d = r.draft;

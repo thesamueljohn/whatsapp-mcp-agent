@@ -68,7 +68,11 @@ export interface MessageKey { id: string; fromMe: boolean; participant?: string 
 /** A status (story) post, or with `revoke` the removal of one. */
 export interface StatusPost { text?: string; background?: string; media?: MediaPayload; revoke?: string }
 
+export interface Mentionable { jid: string; lid?: string }
+
 export interface SendOptions {
+  /** Ids to notify, in the form returned by resolveMentions. The text carries the matching "@..." tags. */
+  mentions?: string[];
   quotedMessageId?: string;
   /** A message to quote, with its text so the quote shows what is being answered. */
   quoted?: MessageKey & { text?: string };
@@ -87,6 +91,8 @@ export interface WaTransport {
   /** An empty emoji removes the reaction. */
   react(jid: string, key: MessageKey, emoji: string): Promise<SendResult>;
   sendStatus(post: StatusPost, viewers: string[]): Promise<SendResult>;
+  /** For each person, the id to mention them by in this group, or null if they are not in it. Members are not kept. */
+  resolveMentions(groupJid: string, people: Mentionable[]): Promise<(string | null)[]>;
   /** Deletes one of our own messages for everyone. */
   revoke(jid: string, key: MessageKey): Promise<SendResult>;
   setTyping?(jid: string, on: boolean, mode?: "composing" | "recording"): Promise<void>;

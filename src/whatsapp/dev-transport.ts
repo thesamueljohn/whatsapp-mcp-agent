@@ -46,6 +46,10 @@ export class DevTransport implements WaTransport {
     return { waMessageId: `DEV${Date.now()}`, timestamp: Date.now() };
   }
 
+  async resolveMentions(_g: string, people: { jid: string }[]): Promise<(string | null)[]> {
+    return people.map((p) => p.jid);
+  }
+
   async sendStatus(_p: StatusPost, _v: string[]): Promise<SendResult> {
     return { waMessageId: `DEV${Date.now()}`, timestamp: Date.now() };
   }

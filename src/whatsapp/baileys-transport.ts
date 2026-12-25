@@ -17,6 +17,7 @@ import type { SqliteAuthState } from "./auth-store.js";
 import type {
   CloseReason,
   IncomingMessage,
+  Mentionable,
   MediaPayload,
   MessageKey,
   PollPayload,
@@ -243,7 +244,7 @@ export class BaileysTransport implements WaTransport {
     const linkPreview = p
       ? { "canonical-url": p.url, "matched-text": p.url, title: p.title, description: p.description, jpegThumbnail: p.thumbnail ? Buffer.from(p.thumbnail) : undefined }
       : null;
-    return this.send(jid, { text, linkPreview }, opts);
+    return this.send(jid, { text, linkPreview, ...(opts?.mentions ? { mentions: opts.mentions } : {}) }, opts);
   }
 
   sendPoll(jid: string, p: PollPayload, opts?: SendOptions): Promise<SendResult> {
@@ -272,6 +273,16 @@ export class BaileysTransport implements WaTransport {
       }
     }
     return undefined;
+  }
+
+  async resolveMentions(groupJid: string, people: Mentionable[]): Promise<(string | null)[]> {
+    if (!this.sock) throw new Error("Socket not started");
+    const { participants } = await this.sock.groupMetadata(groupJid);
+    const members = participants.map((p) => ({ id: p.id, forms: [p.id, p.phoneNumber, p.lid].filter((x): x is string => !!x).map((x) => jidNormalizedUser(x)) }));
+    return people.map((who) => {
+      const wanted = [who.jid, who.lid].filter((x): x is string => !!x).map((x) => jidNormalizedUser(x));
+      return members.find((m) => m.forms.some((f) => wanted.includes(f)))?.id ?? null;
+    });
   }
 
   sendStatus(post: StatusPost, viewers: string[]): Promise<SendResult> {

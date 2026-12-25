@@ -63,6 +63,8 @@ export interface PrepareInput {
   sendAsDocument?: boolean;
   sendAs?: SendAs;
   quotedMessageId?: string;
+  /** Group text messages only: people to notify, each written as "@Name" in the text. */
+  mentions?: string[];
   /** Post to the owner's status instead of sending to a chat. */
   status?: StatusInput;
   /** A poll instead of text or an attachment. */
@@ -239,10 +241,22 @@ export class MessagingService {
       }
       type = picked;
     }
+    let mentionTarget: string | null = null;
+    if (input.mentions?.length) {
+      if (!jid.endsWith("@g.us") || type !== "text") return { status: "invalid", error: "mentions work in text messages to a group" };
+      const mentions: { jid: string; name: string }[] = [];
+      for (const name of input.mentions) {
+        const r = this.d.directory.resolve(name);
+        if (r.status !== "resolved" || r.recipient.isGroup) return { status: "invalid", error: `"${name}" does not match exactly one contact` };
+        if (!text!.toLowerCase().includes(`@${name.toLowerCase()}`)) return { status: "invalid", error: `write "@${name}" in the text where the mention should appear` };
+        mentions.push({ jid: this.d.directory.canonicalJid(r.recipient.jid), name });
+      }
+      mentionTarget = JSON.stringify({ mentions });
+    }
     const finalCaption = ids.length ? (caption ?? text) : null;
     const finalText = ids.length ? null : text;
     const sendAs: SendAs = input.sendAsDocument ? "document" : (input.sendAs ?? "auto");
-    return { status: "ok", jid, name: name ?? jid, type, text: finalText, caption: finalCaption, attachmentIds: ids, attachmentHashes, sendAs, poll: null, target: null, quoted };
+    return { status: "ok", jid, name: name ?? jid, type, text: finalText, caption: finalCaption, attachmentIds: ids, attachmentHashes, sendAs, poll: null, target: mentionTarget, quoted };
   }
 
   private composeStatus(input: PrepareInput): Composed {
@@ -350,6 +364,7 @@ export class MessagingService {
           ? [`Delete for everyone: ${this.describeTarget(r.recipient_jid, r.target)}`]
           : []),
       ...(r.send_kind === "reaction" || r.send_kind === "unsend" || r.send_kind === "status" ? [] : poll ? [`Poll: ${poll.question}`, ...poll.options.map((o) => `  - ${o}`), poll.multiple ? "People can choose several options" : "People choose one option"] : [r.message_type === "text" ? `Message: ${r.text}` : `Caption: ${r.caption ?? "(none)"}`]),
+      ...(!r.send_kind && r.target ? [`Notifies: ${(JSON.parse(r.target) as { mentions: { name: string }[] }).mentions.map((x) => x.name).join(", ")}`] : []),
       ...(r.quoted_message_id ? [`Replying to: ${this.describeQuote(r.quoted_message_id)}`] : []),
       ...attachments.map((a) => `Attachment: ${a.name} (${a.mime}, ${a.size} bytes) sent as ${(r.send_kind ?? r.message_type).replace("_", " ")}`),
       `Status: ${r.status}; expires ${new Date(r.expires_at).toISOString()}`,
@@ -467,6 +482,25 @@ export class MessagingService {
     // Cosmetic too: a link preview. Fetched before the claim so a slow page holds nothing up.
     const link = !r0.send_kind && r0.message_type === "text" ? await this.d.preview?.(r0.text!).catch(() => undefined) : undefined;
 
+    // Check group membership before the claim, so a wrong name sends nothing and uses up nothing.
+    let body = r0.text;
+    let mentionIds: string[] | undefined;
+    if (!r0.send_kind && r0.message_type === "text" && r0.target) {
+      const { mentions } = JSON.parse(r0.target) as { mentions: { jid: string; name: string }[] };
+      let ids: (string | null)[];
+      try {
+        ids = await this.d.connection.resolveMentions(r0.recipient_jid, mentions.map((x) => ({ jid: x.jid, lid: this.d.directory.lidFor(x.jid) })));
+      } catch {
+        return { status: "FAILED", draftId, error: "could not check the group's members; nothing was sent" };
+      }
+      const missing = mentions.filter((_, i) => !ids[i]).map((x) => x.name);
+      if (missing.length) return { status: "FAILED", draftId, error: `not in that group: ${missing.join(", ")}. Nothing was sent.` };
+      mentionIds = ids as string[];
+      // WhatsApp shows the name when the text holds "@<id number>". Longest names first, so one is not cut by another.
+      const order = mentions.map((x, i) => ({ name: x.name, id: mentionIds![i]! })).sort((a, b) => b.name.length - a.name.length);
+      for (const { name, id } of order) body = body!.replace(new RegExp(`@${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "gi"), `@${id.split(/[@:]/)[0]}`);
+    }
+
     // Atomically: consume exactly one valid approval bound to the current content hash, claim the draft.
     const claimed = db.transaction((): boolean => {
       const r = db.prepare("SELECT * FROM drafts WHERE id = ?").get(draftId) as DraftRow;
@@ -505,7 +539,7 @@ export class MessagingService {
           : r0.send_kind === "poll"
           ? this.d.connection.sendPoll(r0.recipient_jid, JSON.parse(r0.poll!) as PollDef, opts)
           : r0.message_type === "text"
-          ? this.d.connection.sendText(r0.recipient_jid, r0.text!, link ? { ...opts, linkPreview: link } : opts)
+          ? this.d.connection.sendText(r0.recipient_jid, body!, link || mentionIds ? { ...opts, ...(link ? { linkPreview: link } : {}), ...(mentionIds ? { mentions: mentionIds } : {}) } : opts)
           : this.d.connection.sendMedia(r0.recipient_jid, { kind: (r0.send_kind as MediaKind | null) ?? (r0.message_type as "image" | "document"), data: media!, mime: mediaInfo!.mime, fileName: mediaInfo!.originalName, caption: r0.caption ?? undefined, waveform }, opts);
       const res = await this.withTimeout(call, status ? STATUS_TIMEOUT_MS : undefined);
       const now = Date.now();

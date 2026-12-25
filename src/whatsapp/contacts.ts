@@ -68,6 +68,10 @@ export class ContactsDirectory {
     return (this.db.prepare("SELECT jid FROM contacts WHERE is_group = 0 AND display_name IS NOT NULL AND jid LIKE '%@s.whatsapp.net'").all() as { jid: string }[]).map((r) => r.jid);
   }
 
+  lidFor(jid: string): string | undefined {
+    return (this.db.prepare("SELECT lid FROM contacts WHERE jid = ?").get(jid) as { lid: string | null } | undefined)?.lid ?? undefined;
+  }
+
   /** Best display name for a chat id. */
   nameFor(jid: string): string {
     return this.candidateFor(jid, "name")?.name ?? jid;

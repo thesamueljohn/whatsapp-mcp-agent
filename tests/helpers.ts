@@ -45,6 +45,11 @@ export class MockTransport implements WaTransport {
   async requestPairingCode() {
     return "ABCD-1234";
   }
+  /** Ids of people who are "in" every group, for mention tests. */
+  groupMembers: string[] = [];
+  async resolveMentions(_g: string, people: { jid: string }[]): Promise<(string | null)[]> {
+    return people.map((p) => (this.groupMembers.includes(p.jid) ? p.jid : null));
+  }
   async sendStatus(status: StatusPost, viewers: string[]): Promise<SendResult> {
     if (this.failSend) throw this.failSend;
     this.sent.push({ jid: "status@broadcast", status, viewers });
