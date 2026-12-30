@@ -9,17 +9,17 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "react": "19.1.10",
-    "react-dom": "19.1.10"
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.5",
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "6.3.0",
+    "@vitejs/plugin-react": "6.4.0",
     "tailwindcss": "4.3.5",
     "typescript": "6.0.3",
-    "vite": "8.3.8"
+    "vite": "8.4.6"
   },
   "optionalDependencies": {
     "@tailwindcss/oxide-linux-x64-gnu": "4.3.5",
